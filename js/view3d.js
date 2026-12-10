@@ -8,6 +8,7 @@ import { planCH } from './drawing.js';
 import { lightWires, symList, typeFixMap, shownFixType } from './project.js';
 import { pip } from './lighting.js';
 import { fixturesInRegions, sheetsOf, wrapsMany } from './sheets.js';
+import { furnitureLines, lockerLines } from './lineroles.js';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const DEMO = /解体|撤去|はがし|剥がし|斫り|はつり/;
@@ -140,13 +141,75 @@ export function wallSegs(segs, faces, fxBoxes = []) {
   });
 }
 
+/* 階段の段の線：同じ向きの線が 20〜33cm おきに5本以上、ほぼ同じ間隔で並んでいる所（かつ「階段の段の線も天井まで伸びてる」・2026-12-10）。
+ * 3Dでは壁にしない。返す物：線の番号の Set */
+export function stairLines(segs) {
+  const out = new Set(), B = new Map();
+  segs.forEach((s, i) => { const dx = s[2] - s[0], dy = s[3] - s[1], L = Math.hypot(dx, dy); if (L < 0.5 || L > 5) return;
+    let a = Math.atan2(dy, dx) * 180 / Math.PI; if (a < 0) a += 180; if (a >= 180) a -= 180; const k = Math.round(a / 2) % 90;
+    if (!B.has(k)) B.set(k, []); B.get(k).push(i); });
+  B.forEach((ids, k) => {
+    const an = k * 2 * Math.PI / 180, u = [Math.cos(an), Math.sin(an)], n = [-u[1], u[0]];
+    const L = ids.map(i => { const s = segs[i], t0 = s[0] * u[0] + s[1] * u[1], t1 = s[2] * u[0] + s[3] * u[1]; return { i, lo: Math.min(t0, t1), hi: Math.max(t0, t1), o: ((s[0] + s[2]) / 2) * n[0] + ((s[1] + s[3]) / 2) * n[1] }; });
+    const used = new Set();
+    L.forEach(a => { if (used.has(a.i)) return;
+      /* a と大きく重なる（短い方の 70% 以上）平行な線を集めて、法線方向に並べる */
+      const G = L.filter(b => { const ov = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo); return ov >= 0.7 * Math.min(a.hi - a.lo, b.hi - b.lo) && Math.abs(b.o - a.o) < 6; }).sort((x, y) => x.o - y.o);
+      let run = [G[0]];
+      const flush = () => { if (run.length >= 5) { const g = run.slice(1).map((r, m) => r.o - run[m].o).sort((x, y) => x - y), md = g[g.length >> 1];
+          if (md >= 0.2 && md <= 0.33 && g.every(v => Math.abs(v - md) <= md * 0.2)) run.forEach(r => { out.add(r.i); used.add(r.i); }); } };
+      for (let m = 1; m < G.length; m++) { const gap = G[m].o - run[run.length - 1].o; if (gap < 0.01) continue;
+        if (gap >= 0.18 && gap <= 0.36 && (run.length < 2 || Math.abs(gap - (run[run.length - 1].o - run[run.length - 2].o)) <= 0.07)) run.push(G[m]); else { flush(); run = [G[m]]; } }
+      flush(); });
+  });
+  return out;
+}
+/* 家具の線（机・椅子・棚・ロッカー。js/lineroles.js：読み込みの時に区画をまとめるのに使っている見分け）を、3Dでは壁にせず、かたまりごとの低い箱にする
+ * （かつ「机も天井まで伸びてる」・2026-12-10）。区画を探す時（占有率 50%）より緩く、線のまばらな机の天板も入れる（占有率 20%）。返す物：{ off: 線の番号の Set, boxes: [{b, h, col, name}] } */
+export function furnLines3D(segs, keepBoxes = [], occ = 0.2) {
+  const S = segs.map(s => [s[0], s[1], s[2], s[3], 0]);
+  let F = [], K = []; try { F = furnitureLines(S, () => true, { keepBoxes, occ }); } catch (e) { F = []; }
+  try { K = lockerLines(S, () => true, { keepBoxes }); } catch (e) { K = []; }
+  const lock = new Set(K), off = new Set([...F, ...K]), ids = [...off], par = new Map(ids.map(i => [i, i]));
+  const fd = k => { while (par.get(k) !== k) { par.set(k, par.get(par.get(k))); k = par.get(k); } return k; };
+  const ends = i => [[segs[i][0], segs[i][1]], [segs[i][2], segs[i][3]]], C = 0.5, grid = new Map();
+  ids.forEach(i => ends(i).forEach(q => { const key = Math.floor(q[0] / C) + ',' + Math.floor(q[1] / C); if (!grid.has(key)) grid.set(key, []); grid.get(key).push([i, q]); }));
+  ids.forEach(i => ends(i).forEach(q => { const gx = Math.floor(q[0] / C), gy = Math.floor(q[1] / C);
+    for (let x = gx - 1; x <= gx + 1; x++) for (let y = gy - 1; y <= gy + 1; y++) (grid.get(x + ',' + y) || []).forEach(([j, r]) => { if (j !== i && Math.hypot(q[0] - r[0], q[1] - r[1]) <= 0.03) { const a = fd(i), b = fd(j); if (a !== b) par.set(a, b); } }); }));
+  const G = new Map(); ids.forEach(i => { const r = fd(i); if (!G.has(r)) G.set(r, []); G.get(r).push(i); });
+  const boxes = [];
+  G.forEach(g => { let b = [Infinity, Infinity, -Infinity, -Infinity]; g.forEach(i => { const s = segs[i]; b = [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])]; });
+    const w = b[2] - b[0], h = b[3] - b[1]; if (Math.max(w, h) > 6 || w * h < 0.04 || Math.min(w, h) < 0.15) return;   // 細い物（ドアの開く線など）は箱にしない（線は壁にもしない）
+    /* × の印（工事対象外など。斜めの線が2本以上交わる）は箱にしない */
+    const dg = g.filter(i => { const s = segs[i], a = Math.abs(Math.atan2(s[3] - s[1], s[2] - s[0]) * 180 / Math.PI) % 90; return a > 20 && a < 70 && Math.hypot(s[2] - s[0], s[3] - s[1]) > 0.5; });
+    if (dg.length >= 2) return;
+    const lk = g.filter(i => lock.has(i)).length > g.length / 2;
+    boxes.push(lk ? { b, h: 1.8, col: FURN_H['ロッカー'][1], name: 'ロッカー・棚（線の形から）' } : { b, h: 0.72, col: FURN_H['机・デスク'][1], name: '机・家具（線の形から）' }); });
+  return { off, boxes };
+}
+/* ドアの付け根（蝶番）の 25cm 以内に壁の線が無いドアは、3Dに出さない（部屋の真ん中に浮いたドア。楕円の長いす・カウンターの戸を、ドアと見たもの） */
+export function doorsOnWalls(doors, wsegs) {
+  const C = 1, grid = new Map(); wsegs.forEach(s => { const a = Math.floor(Math.min(s[0], s[2]) / C) - 1, b = Math.floor(Math.max(s[0], s[2]) / C) + 1, c = Math.floor(Math.min(s[1], s[3]) / C) - 1, d = Math.floor(Math.max(s[1], s[3]) / C) + 1;
+    if ((b - a + 1) * (d - c + 1) > 2500) return; for (let x = a; x <= b; x++) for (let y = c; y <= d; y++) { const k = x + ',' + y; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(s); } });
+  const dist = (x, y, t) => { const dx = t[2] - t[0], dy = t[3] - t[1], l2 = dx * dx + dy * dy, u = l2 ? Math.max(0, Math.min(1, ((x - t[0]) * dx + (y - t[1]) * dy) / l2)) : 0; return Math.hypot(x - t[0] - u * dx, y - t[1] - u * dy); };
+  return doors.filter(x => { if (!x || !x.c) return true; const L = grid.get(Math.floor(x.c[0] / C) + ',' + Math.floor(x.c[1] / C)) || []; return L.some(t => dist(x.c[0], x.c[1], t) <= 0.25); });
+}
+
 export function toOld(p) {
   const d = p.drawing, plan = d.plan, ch0 = planCH(plan) || opts().ceilH;
   const SF = shownFaces(d, !p.__sheet), ids = new Set(SF.map(f => f.i));
   /* 家具の箱も、出す区画の中（ふちから 30cm 外まで）にある物だけ（表題欄・凡例の中の形を家具と見た物が建物の外に浮いていた） */
   const inSF = (x, y) => SF.some(f => pip(x, y, f.poly) || f.poly.some((A, i) => { const B = f.poly[(i + 1) % f.poly.length], dx = B[0] - A[0], dy = B[1] - A[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((x - A[0]) * dx + (y - A[1]) * dy) / L)) : 0; return Math.hypot(x - A[0] - dx * t, y - A[1] - dy * t) < 0.3; }));
   const FB = furnBoxes(d).filter(o => !SF.length || inSF((o.b[0] + o.b[2]) / 2, (o.b[1] + o.b[3]) / 2));
-  const P = { segs: SF.length ? wallSegs(plan.segs || [], SF, (d.fixtures || []).filter(x => x && x.b && x.t !== 'other').map(x => x.b)) : (plan.segs || []), dsegs: plan.dsegs || [], titles: plan.titles || [], furn: FB,
+  /* 3Dで壁にしない線：家具（低い箱にする）と階段の段。読み取り・見積もりは変えない */
+  const FXB = (d.fixtures || []).filter(x => x && x.b && x.t !== 'other').map(x => [Math.min(x.b[0], x.b[2]), Math.min(x.b[1], x.b[3]), Math.max(x.b[0], x.b[2]), Math.max(x.b[1], x.b[3])]);
+  const segs0 = plan.segs || [];
+  let FL = { off: new Set(), boxes: [] }, ST = new Set();
+  try { FL = furnLines3D(segs0, FXB); } catch (e) { console.warn('3D：家具の線を見分けられませんでした', e); }
+  try { ST = stairLines(segs0); } catch (e) { console.warn('3D：階段の段を見分けられませんでした', e); }
+  const segs1 = segs0.filter((s, i) => !FL.off.has(i) && !ST.has(i));
+  const FB2 = FB.concat(FL.boxes.filter(o => !SF.length || inSF((o.b[0] + o.b[2]) / 2, (o.b[1] + o.b[3]) / 2)));
+  const P = { segs: SF.length ? wallSegs(segs1, SF, (d.fixtures || []).filter(x => x && x.b && x.t !== 'other').map(x => x.b)) : segs1, dsegs: plan.dsegs || [], titles: plan.titles || [], furn: FB2,
     faces: plan.faces.filter(f => ids.has(f.i)).map((f, k) => ({ i: f.i, no: (f.no || k + 1), name: f.name || '', area: f.area, peri: f.peri, ch: f.ch || 0, poly: f.poly, bb: bbOf(f.poly) })) };
   /* 部屋の名前の札：前は区画の外の四角（bb）が渡っていなかったので、全部の札が座標の 0,0 に重なっていた（「受 事 区画90 イレ 袋」のように重なって読めない）。
    * 区画の中の点に置き、いくつかの区画をまとめた部屋は、いちばん広い区画に1つだけ出す */
@@ -183,7 +246,7 @@ export function toOld(p) {
     /* 部屋が取れていない所の器具（壁も器具も1つのレイヤー＝三井屋で、便所の真ん中が区画になっていない）：器具の真ん中が、出す区画全部の外まわりの四角（建物の範囲・30cm 広げた）の中なら出す */
     return !!FPB && cx >= FPB[0] - 0.3 && cx <= FPB[2] + 0.3 && cy >= FPB[1] - 0.3 && cy <= FPB[3] + 0.3; };
   const longSegs = (plan.segs || []).filter(s => Math.hypot(s[2] - s[0], s[3] - s[1]) >= 0.5);
-  const fix = { fx: (d.fixtures || []).map((x, k) => ({ id: 'f' + k, t: shownFixType(TF, x, k), b: x.b, back: (x.src === 'rescue' && !x.edited && shownFixType(TF, x, k) === 'toilet' && bowlBack(x, plan.segs || [])) || x.back || backOf({ ...x, t: shownFixType(TF, x, k) }, longSegs, plan.segs || []) }))   /* 線の形で拾った便器は、鉢のある側から向きを決める */.filter((x, k) => !inReg[k] && x.t !== 'unknown' && x.t !== 'other' && inAnyFace(x.b)), doors: (d.doors || []).map(x => ({ c: x.c, m: x.m, r: x.r })) };
+  const fix = { fx: (d.fixtures || []).map((x, k) => ({ id: 'f' + k, t: shownFixType(TF, x, k), b: x.b, back: (x.src === 'rescue' && !x.edited && shownFixType(TF, x, k) === 'toilet' && bowlBack(x, plan.segs || [])) || x.back || backOf({ ...x, t: shownFixType(TF, x, k) }, longSegs, plan.segs || []) }))   /* 線の形で拾った便器は、鉢のある側から向きを決める */.filter((x, k) => !inReg[k] && x.t !== 'unknown' && x.t !== 'other' && inAnyFace(x.b)), doors: doorsOnWalls((d.doors || []).map(x => ({ c: x.c, m: x.m, r: x.r })), P.segs) };
   const cur = { id: '__k3d', name: p.name || '', rooms, places, win: {}, win3d: clone(d.win3d || []), openAuto: true,
     wire: { on: (d.lights || []).length > 0 || (d.outlets || []).length > 0, sw: 'e-sw1', cL: 'e-v16-2', cO: 'e-v20-2', extra: d.wireExtra ?? 10, out: (d.outlets || []).length > 0, link } };
   /* 配線の線と長さは新しい画面の計算（ブースは外の部屋のスイッチ、置いたスイッチ・つなぎ替え込み）をそのまま見せる */
