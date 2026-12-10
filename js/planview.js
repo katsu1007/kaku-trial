@@ -34,13 +34,16 @@ function fixSymbol(x, lw) {
 /* 見つけた器具の印：図面の器具の絵はそのまま見せて、その周りに種類の色の点線の枠だけを付ける（文字は出さない）。
  * 確認の流れ（js/review.js）の判断が付いた器具は x.rv で印を変える：却下は灰色＋斜線、
  * 採用は右上に小さな ✓。rv が無い器具は従来と全く同じ */
-function fixBox(x, lw, on) {
+function fixBox(x, lw, on, ink) {
   const [x0, y0, x1, y1] = x.b, pad = Math.min(lw * 3, 0.05);
   if (x.rv === 'reject') {
     return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="#9aa7b8" fill-opacity=".12" stroke="#9aa7b8" stroke-width="${1.6}" vector-effect="non-scaling-stroke"><title>器具ではない（確認で却下）</title></rect><line x1="${x0 - pad}" y1="${-y0 + pad}" x2="${x1 + pad}" y2="${-y1 - pad}" stroke="#9aa7b8" stroke-width="${1.6}" vector-effect="non-scaling-stroke"/></g>`;
   }
   const c = FIX_COLOR[x.t] || '#9aa7b8';
   const chk = x.rv === 'adopt' ? `<text x="${x1 + pad}" y="${-y1 - pad}" font-size="${Math.max(0.12, lw * 14)}" fill="#43b581" font-weight="700">✓</text>` : '';
+  /* 器具の絵の線に色を付ける（かつ「囲ってる線もシンボルに沿って色つけて」・2026-12-10）。線が見つからない時は今まで通りの枠 */
+  const d = ink ? ink(x0, y0, x1, y1) : '';
+  if (d) return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${on ? '.25' : '.06'}" stroke="${on ? 'var(--accent)' : 'none'}" stroke-width="2" vector-effect="non-scaling-stroke"><title>${FIX_LABEL[x.t] || ''}</title></rect><path d="${d}" fill="none" stroke="${c}" stroke-width="${on ? 3 : 2}" vector-effect="non-scaling-stroke" stroke-linecap="round"/>${chk}</g>`;
   return `<rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${on ? '.35' : '.1'}" stroke="${on ? 'var(--accent)' : c}" stroke-width="${(on ? 3.5 : 1.6)}" vector-effect="non-scaling-stroke" ${on ? '' : `stroke-dasharray="4 2.5"`}><title>${FIX_LABEL[x.t] || ''}</title></rect>${chk}`;
 }
 
@@ -55,7 +58,7 @@ const znOn = () => { try { return localStorage.getItem('kakugen-zones') !== '0';
 
 /* シンボルの色の印：判定の色で塗り＋枠＋名前。選んだ物（on）は枠を太くして目立たせる。
  * 確認の流れの印（s.rv）：未確認の類似・要確認は枠を太く、採用は ✓、却下は灰色＋斜線 */
-function symMark(s, lw) {
+function symMark(s, lw, ink) {
   const [x0, y0, x1, y1] = s.b, pad = Math.min(lw * (s.on ? 5 : 3), s.on ? 0.08 : 0.05);
   const W = x1 - x0, H = y1 - y0, cx = (x0 + x1) / 2, cy = -(y0 + y1) / 2;
   const fs = Math.max(0.09, Math.min(0.2, Math.min(W, H) * 0.42));
@@ -65,6 +68,10 @@ function symMark(s, lw) {
   const c = s.color;
   const swd = s.on ? 4 : s.rv === 'wait' ? 3.4 : 2;
   const chk = s.rv === 'adopt' ? `<text x="${x1 + pad}" y="${-y1 - pad}" font-size="${Math.max(0.12, lw * 14)}" fill="#43b581" font-weight="700">✓</text>` : '';
+  /* シンボルの絵の線に色を付けて、四角い枠は出さない（選んだ時・確認待ちだけ細い枠）。線が見つからない時は今まで通りの枠 */
+  const d = ink ? ink(x0, y0, x1, y1) : '';
+  if (d) return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${s.on ? '.3' : '.08'}" stroke="${s.on ? 'var(--accent)' : s.rv === 'wait' ? c : 'none'}" stroke-width="${s.on ? 2.5 : 1.5}" ${s.rv === 'wait' && !s.on ? 'stroke-dasharray="4 3"' : ''} vector-effect="non-scaling-stroke"/><path d="${d}" fill="none" stroke="${c}" stroke-width="${s.on ? 3 : 2}" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
+  <text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="${c}" font-weight="700" stroke="var(--bg)" stroke-width="${fs * 0.18}" paint-order="stroke">${s.label || ''}</text>${chk}</g>`;
   return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${s.on ? '.45' : '.22'}" stroke="${s.on ? 'var(--accent)' : c}" stroke-width="${swd}" vector-effect="non-scaling-stroke"/>
   <text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="${c}" font-weight="700" stroke="var(--bg)" stroke-width="${fs * 0.18}" paint-order="stroke">${s.label || ''}</text>${chk}</g>`;
 }
@@ -96,6 +103,16 @@ export function planView(box, plan, opt = {}) {
   const fs = Math.max(W, H) / 60;
   /* 読み取りが部屋の区切りに使わなかった線（机・棚・寸法など）と、人が外した線。「全」で図面のまま薄く出す（部屋の区切りには使わない。数字は変わらない） */
   const allLines = [...(plan.ignSegs || []), ...(plan.offSegs || [])];
+  /* シンボル・器具の四角の中にある図面の線（使っている線・使わなかった線・器具の絵）を探す。0.5m のマスで引けるようにしておく */
+  const inkIx = (() => { let ix = null; const C = 0.5;
+    const build = () => { ix = new Map(); const add = q => { const k = Math.floor((q[0] + q[2]) / 2 / C) + ',' + Math.floor((q[1] + q[3]) / 2 / C); let a = ix.get(k); if (!a) ix.set(k, a = []); a.push(q); };
+      (plan.segs || []).forEach(add); allLines.forEach(add);
+      [opt.fixG, opt.fixGd].forEach(g => { if (!g) return; for (const sp of String(g).split(/(?=M)/)) { const n = (sp.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/gi) || []).map(Number); if (!/^M/.test(sp) || /[AaCcQqSsTtHhVv]/.test(sp)) continue;
+        for (let i = 2; i + 1 < n.length; i += 2) add([n[i - 2] / 1000, -n[i - 1] / 1000, n[i] / 1000, -n[i + 1] / 1000]); } }); };
+    return (x0, y0, x1, y1) => { if (!ix) build(); const m = 0.02, inb = (x, y) => x >= x0 - m && x <= x1 + m && y >= y0 - m && y <= y1 + m; let d = '', n = 0;
+      for (let gx = Math.floor(x0 / C) - 1; gx <= Math.floor(x1 / C) + 1; gx++) for (let gy = Math.floor(y0 / C) - 1; gy <= Math.floor(y1 / C) + 1; gy++) {
+        const a = ix.get(gx + ',' + gy); if (a) for (const q of a) if (inb(q[0], q[1]) && inb(q[2], q[3])) { d += `M${q[0]} ${-q[1]}L${q[2]} ${-q[3]}`; if (++n > 3000) return d; } }
+      return d; }; })();
   const gid = 'pvAll' + Math.random().toString(36).slice(2, 8);
   box.innerHTML = `<div class="pv-wrap"><svg class="pv" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><g id="${gid}">
       ${opt.bg ? `<image class="pv-bg" href="${opt.bg.src}" x="0" y="0" width="${opt.bg.w * opt.bg.s}" height="${opt.bg.h * opt.bg.s}" preserveAspectRatio="none" opacity=".35" pointer-events="none" ${bgOn() ? '' : 'display="none"'}/>` : ''}
@@ -161,8 +178,8 @@ export function planView(box, plan, opt = {}) {
 
   function paint() {
     const fsel = opt.fixSel ? opt.fixSel() : -1;
-    svg.querySelector('.fixes').innerHTML = (opt.fixtures ? opt.fixtures() : []).map((x, k) => x.t === 'other' && k !== fsel ? '' : fixBox(x, lw, k === fsel)).join('');
-    svg.querySelector('.syms').innerHTML = (opt.symbols ? opt.symbols() : []).map(s => symMark(s, lw)).join('');
+    svg.querySelector('.fixes').innerHTML = (opt.fixtures ? opt.fixtures() : []).map((x, k) => x.t === 'other' && k !== fsel ? '' : fixBox(x, lw, k === fsel, inkIx)).join('');
+    svg.querySelector('.syms').innerHTML = (opt.symbols ? opt.symbols() : []).map(s => symMark(s, lw, inkIx)).join('');
     const rjg = svg.querySelector('.rjudge');
     if (rjg) rjg.innerHTML = (opt.roomJudge ? opt.roomJudge() : []).map(e => `<polygon points="${e.poly.map(p => p[0] + ',' + -p[1]).join(' ')}" fill="${e.color}" fill-opacity="${e.op || 0}" stroke="${e.color}" stroke-opacity="${e.so != null ? e.so : 0.9}" stroke-width="${(e.sw || 2)}" vector-effect="non-scaling-stroke" ${e.dash ? 'stroke-dasharray="6 4"' : ''}/>`).join('');
     const zng = svg.querySelector('.zones');
