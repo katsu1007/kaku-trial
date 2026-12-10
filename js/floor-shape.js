@@ -15,7 +15,26 @@ const area = rings => Math.abs(rings.reduce((total, P) =>
 
 export function floorShapeOf(drawing, face) {
   const shape = drawing.floorShapes?.[face.i];
-  return shape && !drawing.outZones?.length && shape.basis === canonical(face.poly) ? shape : null;
+  return shape && shape.basis === canonical(face.poly) ? shape : null;
+}
+
+/* 床の輪郭と工事対象外の重なり。離れた指定は床を変えず、重なった指定は一度だけ引く。 */
+export function floorScopeCoverage(drawing, faces) {
+  const pair = (f) => floorShapeOf(drawing, f)?.rings || (f.poly?.length >= 3 ? [f.poly] : []);
+  const boxes = faces.map(f => bounds(pair(f).flat()));
+  const relevant = (drawing.outZones || []).filter(z => z.poly?.length >= 3 &&
+    boxes.some(b => overlaps(b, bounds(z.poly))));
+  if (!relevant.length) return { area: 0, full: false };
+  const { union, intersection, difference, xor } = polygonClipping;
+  try {
+    const shapes = faces.map(f => pair(f).reduce((s, ring) => xor(s, [ring]), []));
+    const floor = union(...shapes);
+    const out = union(...relevant.map(z => [z.poly]));
+    return { area: area(intersection(floor, out).flat()),
+      full: floor.length > 0 && difference(floor, out).length === 0 };
+  } catch {
+    return null; // 不正な輪郭では完全な除外とみなさない
+  }
 }
 
 export function floorPath(rings) {
