@@ -90,7 +90,7 @@ export async function readWithFixtures(file, opt = {}) {
       const GK = JSON.parse(E.eval(`(()=>{const M=rgM(),on=new Set(RG.groups.filter(g=>g.on).map(g=>g.key)),q=v=>Math.round(v*1000)/1000,k=[],ix=new Map(),sg=[],off=[],ign=[],U=window.__kxUO&&new Set(window.__kxUO.keys||[]);
         RG.segs.forEach((s,i)=>{const g=gkey(s);if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const user=(RG.userOff&&RG.userOff.has(i))||(U&&U.has(g));
           if(!ix.has(g)){ix.set(g,k.length);k.push(g)}const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);
-          if(!on.has(g)&&!user){if(ign.length<20000)ign.push([q(a[0]),q(a[1]),q(b[0]),q(b[1]),ix.get(g)]);return}
+          if(!on.has(g)&&!user){if(ign.length<60000)ign.push([q(a[0]),q(a[1]),q(b[0]),q(b[1]),ix.get(g)]);return}
           if(user){if(off.length<20000)off.push([q(a[0]),q(a[1]),q(b[0]),q(b[1])]);return}
           sg.push(ix.get(g))});return JSON.stringify({k,sg,off,ign})})()`));
       if (GK && Array.isArray(GK.sg) && GK.sg.length === out.plan.segs.length) { out.plan.gk = GK.k; out.plan.sg = GK.sg; }

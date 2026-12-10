@@ -1,6 +1,6 @@
 /* KAKU Service Worker — オフライン対応とキャッシュ管理
  * アプリを更新したら VERSION の数字を上げてください（古いキャッシュが自動で消えます）。 */
-const VERSION = "2026-12-10.17";
+const VERSION = "2026-12-10.18";
 /* 移行検証版：KAKU Gen（kaku-generation-）と分ける。js/ns.js の cache と同じ名前にすること */
 const CACHE = "kaku-allmig-" + VERSION;
 
