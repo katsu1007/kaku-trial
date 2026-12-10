@@ -43,7 +43,7 @@ function fixBox(x, lw, on, ink) {
   const chk = x.rv === 'adopt' ? `<text x="${x1 + pad}" y="${-y1 - pad}" font-size="${Math.max(0.12, lw * 14)}" fill="#43b581" font-weight="700">✓</text>` : '';
   /* 器具の絵の線に色を付ける（かつ「囲ってる線もシンボルに沿って色つけて」・2026-12-10）。線が見つからない時は今まで通りの枠 */
   const d = ink ? ink(x0, y0, x1, y1) : '';
-  if (d) return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${on ? '.25' : '.06'}" stroke="${on ? 'var(--accent)' : 'none'}" stroke-width="2" vector-effect="non-scaling-stroke"><title>${FIX_LABEL[x.t] || ''}</title></rect><path d="${d}" fill="none" stroke="${c}" stroke-width="${on ? 3 : 2}" vector-effect="non-scaling-stroke" stroke-linecap="round"/>${chk}</g>`;
+  if (d) return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="0" stroke="none"><title>${FIX_LABEL[x.t] || ''}</title></rect><path d="${d}" fill="none" stroke="${on ? 'var(--accent)' : c}" stroke-width="${on ? 3.5 : 2}" vector-effect="non-scaling-stroke" stroke-linecap="round"/>${chk}</g>`;
   return `<rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${on ? '.35' : '.1'}" stroke="${on ? 'var(--accent)' : c}" stroke-width="${(on ? 3.5 : 1.6)}" vector-effect="non-scaling-stroke" ${on ? '' : `stroke-dasharray="4 2.5"`}><title>${FIX_LABEL[x.t] || ''}</title></rect>${chk}`;
 }
 
@@ -68,9 +68,9 @@ function symMark(s, lw, ink) {
   const c = s.color;
   const swd = s.on ? 4 : s.rv === 'wait' ? 3.4 : 2;
   const chk = s.rv === 'adopt' ? `<text x="${x1 + pad}" y="${-y1 - pad}" font-size="${Math.max(0.12, lw * 14)}" fill="#43b581" font-weight="700">✓</text>` : '';
-  /* シンボルの絵の線に色を付けて、四角い枠は出さない（選んだ時・確認待ちだけ細い枠）。線が見つからない時は今まで通りの枠 */
+  /* シンボルの絵の線に色を付けて、四角い枠は出さない（かつ「印につけれるなら四角い枠いらん」。選んだ時は線を青く太く）。線が見つからない時は今まで通りの枠 */
   const d = ink ? ink(x0, y0, x1, y1) : '';
-  if (d) return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${s.on ? '.3' : '.08'}" stroke="${s.on ? 'var(--accent)' : s.rv === 'wait' ? c : 'none'}" stroke-width="${s.on ? 2.5 : 1.5}" ${s.rv === 'wait' && !s.on ? 'stroke-dasharray="4 3"' : ''} vector-effect="non-scaling-stroke"/><path d="${d}" fill="none" stroke="${c}" stroke-width="${s.on ? 3 : 2}" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
+  if (d) return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="0" stroke="none"/><path d="${d}" fill="none" stroke="${s.on ? 'var(--accent)' : c}" stroke-width="${s.on ? 3.5 : s.rv === 'wait' ? 2.6 : 2}" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
   <text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="${c}" font-weight="700" stroke="var(--bg)" stroke-width="${fs * 0.18}" paint-order="stroke">${s.label || ''}</text>${chk}</g>`;
   return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${Math.min(lw * 3, 0.05)}" fill="${c}" fill-opacity="${s.on ? '.45' : '.22'}" stroke="${s.on ? 'var(--accent)' : c}" stroke-width="${swd}" vector-effect="non-scaling-stroke"/>
   <text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="${c}" font-weight="700" stroke="var(--bg)" stroke-width="${fs * 0.18}" paint-order="stroke">${s.label || ''}</text>${chk}</g>`;
