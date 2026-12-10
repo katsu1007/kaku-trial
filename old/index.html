@@ -1440,6 +1440,49 @@ const KF_SKIP=/寸法|DIM|通り?芯|GRID|基準|文字|TEXT|ANNO|注記|ハッ�
 const KF_SAN=/衛生|設備|器具|機器|厨房|FIXT|SAN|PLUMB|EQ|WC|便|洗面/i;
 /* 曲線を短い直線でつないで描いた所：10cm未満の、縦でも横でもない線の数 */
 function KF_bent(pts){let n=0;for(let k=1;k<pts.length;k++){const dx=pts[k][0]-pts[k-1][0],dy=pts[k][1]-pts[k-1][1],L=Math.hypot(dx,dy);if(L>0&&L<.1&&Math.abs(dx)>L*.05&&Math.abs(dy)>L*.05)n++}return n}
+/* 円弧だけで閉じた輪郭は、植栽・家具などの連続した輪郭と区別する。
+ * 同じ層、接点がすべて2本、扉の角度ではない円弧も含む場合に限る。
+ * 芯から扉幅に近い直線が伸びている候補は、実際の扉かもしれないので残す。 */
+function KF_closedArcDoors(lines,isSwing){
+  const arc=[],byEnd=new Map(),straight=new Map(),out=new Set();
+  const pointKey=(p,ly)=>ly+'|'+Math.round(p[0]*1000)+','+Math.round(p[1]*1000);
+  const cell=(x,y)=>x+','+y;
+  const add=(map,key,val)=>{const a=map.get(key);if(a)a.push(val);else map.set(key,[val])};
+  for(const o of lines){
+    if(o.k==='line'&&o.pts.length===2){
+      const [a,b]=o.pts,len=Math.hypot(a[0]-b[0],a[1]-b[1]);if(len<.4||len>1.5)continue;
+      for(const p of [a,b])add(straight,cell(Math.floor(p[0]*20),Math.floor(p[1]*20)),{p,len});
+    }else if(o.k==='arc'){
+      const a=pointKey(o.pts[0],o.ly),b=pointKey(o.pts[o.pts.length-1],o.ly);
+      if(a===b)continue;
+      const i=arc.push({o,a,b})-1;add(byEnd,a,i);add(byEnd,b,i);
+    }
+  }
+  const hasLeaf=o=>{
+    const [x,y]=o.c,cx=Math.floor(x*20),cy=Math.floor(y*20);
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+      for(const q of straight.get(cell(cx+i,cy+j))||[]){
+        if(Math.abs(q.len-o.r)<=o.r*.08&&Math.hypot(q.p[0]-x,q.p[1]-y)<=o.r*.04)return true;
+      }
+    }
+    return false;
+  };
+  const seen=new Set();
+  arc.forEach((_,i)=>{
+    if(seen.has(i))return;
+    const group=[i];seen.add(i);let closed=true;
+    for(let at=0;at<group.length;at++){
+      const e=arc[group[at]];
+      for(const k of [e.a,e.b]){
+        const links=byEnd.get(k);if(links.length!==2)closed=false;
+        for(const j of links)if(!seen.has(j)){seen.add(j);group.push(j)}
+      }
+    }
+    if(!closed||group.length<4||group.every(j=>isSwing(arc[j].o)))return;
+    for(const j of group){const o=arc[j].o;if(isSwing(o)&&!hasLeaf(o))out.add(o)}
+  });
+  return out;
+}
 function KF_build(ents,P,fac,roles){roles=roles||{};const m=1/1000;
   let X0=Infinity,Y0=Infinity,X1=-Infinity,Y1=-Infinity;P.segs.forEach(s=>{X0=Math.min(X0,s[0],s[2]);X1=Math.max(X1,s[0],s[2]);Y0=Math.min(Y0,s[1],s[3]);Y1=Math.max(Y1,s[1],s[3])});X0-=.3;Y0-=.3;X1+=.3;Y1+=.3;
   const key=(x,y)=>Math.round(x*100)+','+Math.round(y*100),ends=new Set();P.segs.forEach(s=>{ends.add(key(s[0],s[1]));ends.add(key(s[2],s[3]))});
@@ -1458,7 +1501,8 @@ function KF_build(ents,P,fac,roles){roles=roles||{};const m=1/1000;
   const st={};L.forEach(o=>{const s=st[o.ly]||(st[o.ly]={t:0,l:0,n:0});for(let k=1;k<o.pts.length;k++){const d=Math.hypot(o.pts[k][0]-o.pts[k-1][0],o.pts[k][1]-o.pts[k-1][1]);s.t+=d;if(d>=1.2&&!o.cv){s.l+=d;s.n++}}});
   const wallLy=ly=>{const s=st[ly];return s&&s.n>=6&&s.l/s.t>=.6};
   /* 扉の円弧（半径45〜125cm・ほぼ90°）はどの層でも拾う */
-  const doors=[],K=[];L.forEach(o=>{if(o.k==='arc'&&o.r>=.45&&o.r<=1.25&&Math.abs(Math.abs(o.sw||0)-90)<25&&!KF_SKIP.test(o.ly))doors.push({c:o.c,r:o.r,m:o.pts[Math.floor(o.pts.length/2)],ly:o.ly});if(KF_SKIP.test(o.ly)||wallLy(o.ly)||/^(dev|wire|both)$/.test(roles[o.ly]||'')&&!KF_SAN.test(o.ly))return;
+  const isSwing=o=>o.k==='arc'&&o.r>=.45&&o.r<=1.25&&Math.abs(Math.abs(o.sw||0)-90)<25&&!KF_SKIP.test(o.ly);
+  const doors=[],K=[];L.forEach(o=>{if(isSwing(o))doors.push({c:o.c,r:o.r,m:o.pts[Math.floor(o.pts.length/2)],ly:o.ly,src:o});if(KF_SKIP.test(o.ly)||wallLy(o.ly)||/^(dev|wire|both)$/.test(roles[o.ly]||'')&&!KF_SAN.test(o.ly))return;
     
     K.push(o)});
   /* まとまり（線どうしが触れている物）を層ごとに作る。長い線（3m超）は間仕切りなのでつながない */
@@ -1526,7 +1570,8 @@ function KF_build(ents,P,fac,roles){roles=roles||{};const m=1/1000;
   /* 点線で描いてある線（配管の中心線など）は、点線のまま別に描く */
   const mk=(A)=>{let d='',last=null;A.forEach(o=>{if(o.b[2]-o.b[0]<.003&&o.b[3]-o.b[1]<.003)return;const q=o.pts.map(p=>[Math.round(p[0]*1000),Math.round(-p[1]*1000)]);
     if(!last||last[0]!==q[0][0]||last[1]!==q[0][1])d+='M'+q[0][0]+' '+q[0][1];let pv=q[0];for(let k=1;k<q.length;k++){const dx=q[k][0]-pv[0],dy=q[k][1]-pv[1];if(dx||dy||k===q.length-1){d+='l'+dx+' '+dy;pv=q[k]}}last=pv});return d};const d=mk(K.filter(o=>!o.dash)),dz=mk(K.filter(o=>o.dash));
-  const FX={hits,match:hits/Math.max(1,P.segs.length),fx,g:d.length<1.5e6?d:'',gd:dz.length<6e5?dz:'',doors:doors.map(o=>({c:o.c.map(v=>Math.round(v*1000)/1000),r:Math.round(o.r*1000)/1000,m:o.m.map(v=>Math.round(v*1000)/1000)}))};
+  const closedArcs=doors.length?KF_closedArcDoors(L,isSwing):new Set();
+  const FX={hits,match:hits/Math.max(1,P.segs.length),fx,g:d.length<1.5e6?d:'',gd:dz.length<6e5?dz:'',doors:doors.filter(o=>!closedArcs.has(o.src)).map(o=>({c:o.c.map(v=>Math.round(v*1000)/1000),r:Math.round(o.r*1000)/1000,m:o.m.map(v=>Math.round(v*1000)/1000)}))};
   fx.forEach(x=>KF_orient(x,P));
   /* 壁との向きで見分け直す：便器は壁から奥へ長い（幅の1.15倍以上）。タンクのない壁掛け便器も同じ。
      手洗器は壁に沿って広い。どっちとも言えない時は無理に決めず「？（判定保留）」にする */

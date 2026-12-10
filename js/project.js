@@ -1,4 +1,4 @@
-import { floorShapeOf, recognizeFloor } from './floor-shape.js';
+import { floorShapeOf, floorScopeCoverage, recognizeFloor } from './floor-shape.js';
 /* 案件の画面：① 現場 → ② 部屋 → ③ 工事 → ④ 確認 → ⑤ 書類 */
 import { state, registerView, setTop, go, touch, opts, findProject, masterItems, categories, removeProject, restoreProject, newProject, flush, trackUndo, paintUndo, stepUndo, rebaseUndo, resetUndo } from './app.js';
 import { lineSource, SOURCE_LABEL, roomGeom, lineQty, netQty, totals, check, MEASURES, KINDS, isRoomBased, hatsuCalc, hatsuItem, cutItem, ZANDO_F, wallGroup, lineBasis, okState, okMark, hasCode, missingWaste, isDemoArea, wasteRows } from './calc.js';
@@ -1510,16 +1510,18 @@ function planGeo(p, ids) { const plan = p.drawing.plan, S = new Set(ids), F = id
     const floorArea = F.some(f => floorShapeOf(p.drawing, f))
       ? F.reduce((sum, f) => sum + (floorShapeOf(p.drawing, f)?.area ?? f.area), 0)
       : g.area;
-    const out = { area: Math.round((floorArea + h.area - o.area) * 100) / 100, perim: Math.round((g.perim - o.perim) * 100) / 100, holes: h.area > 0 ? { area: h.area, cs: h.cs, runs: h.runs } : null, out: o.area > 0 || o.perim > 0 ? o : null };
+    const out = { area: o.full ? 0 : Math.max(0, Math.round((floorArea + h.area - o.area) * 100) / 100), perim: o.full ? 0 : Math.max(0, Math.round((g.perim - o.perim) * 100) / 100), holes: h.area > 0 ? { area: h.area, cs: h.cs, runs: h.runs } : null, out: o.area > 0 || o.perim > 0 ? o : null };
     /* 手入力の換算係数がある時だけ、広さ・周り（工事対象外の分も）を実寸に直す（自動の値では直さない。
      * 座標（holes.runs）は絵の位置なので変えない。むぎの sw.56 と工事対象外の範囲を合わせた） */
     const k = userCoef(p.drawing);
     if (!k) return out; const sg = scaleGeomBy(out, k); if (sg.out) sg.out = { ...sg.out, area: Math.round(sg.out.area * k * k * 100) / 100, perim: Math.round(sg.out.perim * k * 100) / 100 }; return sg; }
   /* 工事対象外の範囲（drawing.outZones）：部屋の区画と重なる広さ（床・天井から引く）と、部屋のまわりの線のうち範囲の中にある長さ（壁・巾木から引く）。
-   * 10cm のマスと 5cm ごとの点で数える。区画どうしが接する所（両側とも部屋の区画）は、まわりに数えない（かつ・2026-11-24） */
+   * 床は輪郭から直接、壁は従来通り5cmごとの点で数える。区画どうしが接する所は、まわりに数えない */
 function planOut(p, F) { const Z = (p.drawing && p.drawing.outZones) || [], r = { area: 0, perim: 0 }; if (!Z.length || !F.length) return r;
     const inF = (x, y) => F.some(f => f.poly && pip(x, y, f.poly)), inZ = (x, y) => Z.some(z => pip(x, y, z.poly));
-    Z.forEach(z => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; z.poly.forEach(q => { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); });
+    const scope = F.length === 1 ? scopeForFace(p.drawing, F[0]) : floorScopeCoverage(p.drawing, F);
+    if (scope) { r.area = scope.area; r.full = scope.full; }
+    else Z.forEach(z => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; z.poly.forEach(q => { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); });
       const st = 0.1; for (let y = y0 + st / 2; y < y1; y += st) for (let x = x0 + st / 2; x < x1; x += st) if (pip(x, y, z.poly) && inF(x, y)) r.area += st * st; });
     F.forEach(f => { const P = f.poly || []; for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-6) continue;
       const nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L, n = Math.max(1, Math.round(L / 0.05));
@@ -1531,10 +1533,25 @@ function outZonesSvg(d) { const Z = (d && d.outZones) || []; if (!Z.length) retu
   return `<defs><pattern id="outHatch" width="0.3" height="0.3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="0.3" stroke="#d93025" stroke-width="0.03" opacity="0.5"/></pattern></defs>` + Z.map((z, k) => { const pts = z.poly.map(q => `${q[0]},${-q[1]}`).join(' '); let x0 = Infinity, y1 = -Infinity, x1 = -Infinity; z.poly.forEach(q => { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); });
     return `<polygon points="${pts}" fill="url(#outHatch)" stroke="#d93025" stroke-width="2" vector-effect="non-scaling-stroke" stroke-dasharray="8 4" pointer-events="none"/><text x="${x0 + 0.15}" y="${-y1 + Math.min(0.5, (x1 - x0) / 8) + 0.1}" font-size="${Math.min(0.5, Math.max(0.15, (x1 - x0) / 10))}" fill="#d93025" pointer-events="none">工事対象外 ${k + 1}</text>`; }).join(''); }
 /* 区画1つの床から工事対象外の範囲を引いた広さ（③の区画の一覧） */
-function faceFloorNet(p, f) { const Z = (p.drawing && p.drawing.outZones) || []; if (!Z.length || !f.poly) return f.area;
-  let a = [1e9, 1e9, -1e9, -1e9]; f.poly.forEach(q => { a = [Math.min(a[0], q[0]), Math.min(a[1], q[1]), Math.max(a[2], q[0]), Math.max(a[3], q[1])]; });
-  const hit = Z.some(z => z.poly.some(q => q[0] >= a[0] && q[0] <= a[2] && q[1] >= a[1] && q[1] <= a[3]) || f.poly.some(q => pip(q[0], q[1], z.poly)));
-  return hit ? Math.max(0, f.area - planOut(p, [f]).area) : f.area; }
+const scopeCache = new WeakMap();
+function scopeForFace(d, f) {
+  if (!d.outZones?.length || !f?.poly) return { area: 0, full: false };
+  const old = scopeCache.get(f), shape = d.floorShapes?.[f.i];
+  if (old?.zones === d.outZones && old.poly === f.poly && old.shape === shape) return old.result;
+  const result = floorScopeCoverage(d, [f]);
+  scopeCache.set(f, { zones: d.outZones, poly: f.poly, shape, result });
+  return result;
+}
+function faceFloorNet(p, f) {
+  const base = floorShapeOf(p.drawing, f)?.area ?? f.area;
+  const out = scopeForFace(p.drawing, f);
+  return out?.full ? 0 : Math.max(0, base - (out?.area ?? planOut(p, [f]).area));
+}
+function faceFullyOut(d, id) {
+  if (!d.outZones?.length) return false;
+  const f = d.plan?.faces?.find(q => q.i === id);
+  return !!scopeForFace(d, f)?.full;
+}
 /* 区画に、そこへまとめた区画（faceJoin）を足す */
 function planWithJoined(p, ids) { const J = (p.drawing && p.drawing.faceJoin) || {}, S = new Set(ids); let more = true; while (more) { more = false; Object.entries(J).forEach(([a, b]) => { if (S.has(b) && !S.has(+a)) { S.add(+a); more = true; } }); } return [...S]; }
 /* 自動・手動で除外した区画は新しい部屋の数量に入れない。保留は選べる。
@@ -1542,7 +1559,7 @@ function planWithJoined(p, ids) { const J = (p.drawing && p.drawing.faceJoin) ||
 function roomFaceSheetOff(d, id) { const f = (d.plan?.faces || []).find(q => q.i === id); return unusedSheetOf(d, f); }
 function roomFaceExcluded(d, id) {
   const mark = d.analysis?.marks?.[id];
-  return !!d.faceOff?.[id] || (mark?.s === 'out' && (mark.type === 'title' || mark.type === 'table')) || !!roomFaceSheetOff(d, id);
+  return !!d.faceOff?.[id] || (mark?.s === 'out' && (mark.type === 'title' || mark.type === 'table')) || !!roomFaceSheetOff(d, id) || faceFullyOut(d, id);
 }
 /* 区画1つ（とそこへまとめた区画）から部屋を1つ作る（③工事で、まだ部屋にしていない区画をタップして工事を決めた時） */
 function planRoomOf(p, i) { const r = planRoomDraft(p, i); if (r) p.rooms.push(r); return r; }
@@ -1693,6 +1710,7 @@ function stepRooms(ctx) {
       });
     } else { const sh = roomFaceSheetOff(d, i), mark = d.analysis?.marks?.[i];
       if (sh && !(mark?.s === 'out' && (mark.type === 'title' || mark.type === 'table'))) toast(`使わない図（${sh.title || `図 ${sh.k + 1}`}）の中の区画です。「この図面の中の図」で印を付けると選べます`, { ms: 4000 });
+      else if (faceFullyOut(d, i)) toast('区画全体が工事対象外です。「工事対象外の範囲」で確認できます');
       else toast('表・表題欄は床の見積に入りません'); }
     return false;
   };
@@ -2131,7 +2149,7 @@ function stepRooms(ctx) {
     if (p.drawing && p.drawing.plan && p.drawing.plan.order !== 2) { orderFacesOf(p.drawing.plan); p.drawing.plan.order = 2; touch(p); rebaseUndo(p); }
     if (p.drawing && p.drawing.plan) {
       view = planView(body.querySelector('#dwgView'), p.drawing.plan, {
-        faceArea: f => ((p.drawing.outZones || []).length ? faceFloorNet(p, f) : null),
+        faceArea: f => (p.drawing.outZones?.length || floorShapeOf(p.drawing, f) ? faceFloorNet(p, f) : null),
         floor: f => mode === 'room' ? floorShapeOf(p.drawing, f) : null,
         keep: keepV,
         selected: () => (supSel.size ? new Set([...sel, ...supSel]) : sel), owner,
@@ -3306,13 +3324,14 @@ function workPanel(p, top, after) {
   if (!plan || !(plan.faces || []).length) { top.innerHTML = ''; return; }
   const roomOfFace = i => { const J = d.faceJoin || {}; let k = 0, j = i; while (J[j] != null && k++ < 20) j = J[j]; return p.rooms.find(r => (r.faces || []).includes(i) || (r.faces || []).includes(j)); };
   const owner = () => { const m = new Map(); p.rooms.forEach(r => (r.faces || []).forEach(i => m.set(i, r.color))); Object.entries(d.faceJoin || {}).forEach(([a, b]) => { if (!m.has(+a) && m.has(b)) m.set(+a, m.get(b)); }); return m; };
-  [...wkSel].forEach(i => { if (!plan.faces.some(f => f.i === i)) wkSel.delete(i); });
+  [...wkSel].forEach(i => { if (!plan.faces.some(f => f.i === i) || (faceFullyOut(d, i) && !roomOfFace(i))) wkSel.delete(i); });
   const keep = wkKeep && wkKeep();
   top.innerHTML = `<div class="card${wkFs ? ' wk-fs' : ''}" style="margin-bottom:12px;padding:10px">${wkFs ? '' : `<button class="btn fs-open" data-wkfs>${icon('full')}図面を画面いっぱいにして選ぶ</button>`}<div class="seg wk-modes" style="margin-bottom:6px">${wkFs ? `<button class="fs-exit" data-wkfs title="全画面をやめる">${icon('shrink')}戻る</button>` : ''}<button data-wkm="face" class="${wkMode === 'face' ? 'on' : ''}">区画の工事</button><button data-wkm="wall" class="${wkMode === 'wall' ? 'on' : ''}">壁を1面ずつ</button></div><div class="small muted wk-hint" style="margin-bottom:6px">${wkMode === 'face' ? '区画をタップして選びます（続けてタップで足す・もう一度で外す）。<b>✓</b> は工事を選んだ部屋です。' : (wkWway === 'seg' ? '仕様を変える壁の線をタップしてください（何本でも）。' : '壁の始まりと終わりをタップしてください。角を回る時は角もタップ（線の端・線の上にくっつきます）。')}</div><div class="wk-view"></div><div class="wk-panel" style="margin-top:8px"></div>${wkMode === 'face' ? '<div class="wk-list"></div>' : ''}</div>`;
   const hasWork = id => p.lines.some(l => isRoomBased(l) && (l.basis.rooms === 'all' || (Array.isArray(l.basis.rooms) && l.basis.rooms.includes(id)))) || (d.walls || []).some(w => w.room === id);
   const view = planView(top.querySelector('.wk-view'), plan, {
     keep, selected: () => (wkMode === 'face' ? wkSel : new Set()), owner,
-    faceArea: f => ((d.outZones || []).length ? faceFloorNet(p, f) : null),
+    faceArea: f => (d.outZones?.length || floorShapeOf(d, f) ? faceFloorNet(p, f) : null),
+    floor: f => wkMode === 'face' ? floorShapeOf(d, f) : null,
     extraTools: `<button class="iconbtn" data-wkfs title="${wkFs ? '全画面をやめる' : '全画面で選ぶ'}" aria-label="${wkFs ? '全画面をやめる' : '全画面で選ぶ'}">${icon(wkFs ? 'shrink' : 'full')}</button>`, mode: () => (wkMode === 'wall' ? 'wall' : 'room'),
     snap: (x, y, sc) => (wkMode === 'wall' && wkWway === 'range' ? snapPt(plan, x, y, sc * 40) : [x, y]),
     onPoint: (x, y, sc, lp) => { if (wkMode !== 'wall') return;
@@ -3400,8 +3419,8 @@ function workPanel(p, top, after) {
     const net = new Map(use.map(f => [f.i, faceFloorNet(p, f)]));
     const tot = use.reduce((t, f) => t + (Number(net.get(f.i)) || 0), 0), a2 = v => fmt(Math.round((Number(v) || 0) * 100) / 100, 2);
     const row = f => { const r = roomOfFace(f.i), done = r && hasWork(r.id), n = nm(f);
-      return `<button class="wk-row${wkSel.has(f.i) ? ' on' : ''}${done ? ' done' : ''}" data-wkface="${f.i}"><span class="no num">${f.no ?? '—'}</span><span class="nm">${esc(n || '名前なし')}${r && r.name !== n ? `<small>${esc(r.name)}</small>` : ''}</span><span class="ar num">${a2(net.get(f.i))}<small>㎡${net.get(f.i) < f.area - 0.005 ? '（対象外を引いた）' : ''}</small></span><span class="ck">${done ? icon('check') : ''}</span></button>`; };
-    const offRow = f => `<div class="wk-row off"><span class="no num">${f.no ?? '—'}</span><span class="nm">${esc(nm(f) || '名前なし')}<small>${(d.faceOff || {})[f.i] ? '区画ではない' : '見積から除外（②部屋で確認）'}</small></span><span class="ar num">${a2(f.area)}<small>㎡</small></span>${(d.faceOff || {})[f.i] ? `<button class="btn sm ghost" data-wkunoff="${f.i}">元に戻す</button>` : '<span></span>'}</div>`;
+      return `<button class="wk-row${wkSel.has(f.i) ? ' on' : ''}${done ? ' done' : ''}" data-wkface="${f.i}"><span class="no num">${f.no ?? '—'}</span><span class="nm">${esc(n || '名前なし')}${r && r.name !== n ? `<small>${esc(r.name)}</small>` : ''}</span><span class="ar num">${a2(net.get(f.i))}<small>㎡${net.get(f.i) < (floorShapeOf(d, f)?.area ?? f.area) - 0.005 ? '（対象外を引いた）' : ''}</small></span><span class="ck">${done ? icon('check') : ''}</span></button>`; };
+    const offRow = f => `<div class="wk-row off"><span class="no num">${f.no ?? '—'}</span><span class="nm">${esc(nm(f) || '名前なし')}<small>${(d.faceOff || {})[f.i] ? '区画ではない' : faceFullyOut(d, f.i) ? '工事対象外' : '見積から除外（②部屋で確認）'}</small></span><span class="ar num">${a2(f.area)}<small>㎡</small></span>${(d.faceOff || {})[f.i] ? `<button class="btn sm ghost" data-wkunoff="${f.i}">元に戻す</button>` : '<span></span>'}</div>`;
     lw2.innerHTML = `<div class="wk-list-h"><b>区画の面積</b><span class="muted small">${use.length} 区画・床の合計 ${a2(tot)}㎡</span></div><div class="small muted wk-list-tip" style="margin:0 2px 6px">押すと、その区画を選んで図面を寄せます。✓ は工事を選んだ区画です。</div><div class="wk-rows">${use.map(row).join('') || '<div class="small muted">区画がありません</div>'}</div>${outs.length ? `<details class="wk-outs"><summary>区画ではない・除外した区画（${outs.length}）</summary><div class="wk-rows">${outs.map(offRow).join('')}</div></details>` : ''}`; };
   if (lw2) lw2.addEventListener('click', e => {
     const u = e.target.closest('[data-wkunoff]'); if (u) { const i = +u.dataset.wkunoff; if (d.faceOff) { delete d.faceOff[i]; if (!Object.keys(d.faceOff).length) delete d.faceOff; } touch(p); view.paint(); faceList(); after(); toast('「区画ではない」を元に戻しました'); return; }
