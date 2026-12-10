@@ -170,7 +170,7 @@ export function furnLines3D(segs, keepBoxes = [], occ = 0.2) {
   const S = segs.map(s => [s[0], s[1], s[2], s[3], 0]);
   let F = [], K = []; try { F = furnitureLines(S, () => true, { keepBoxes, occ }); } catch (e) { F = []; }
   try { K = lockerLines(S, () => true, { keepBoxes }); } catch (e) { K = []; }
-  let SW = { off: new Set() }; try { SW = singleNonWall(segs); } catch (e) { SW = { off: new Set() }; }
+  let SW = { off: new Set(), ratio: 0 }; try { SW = singleNonWall(segs); } catch (e) { SW = { off: new Set(), ratio: 0 }; }
   const lock = new Set(K), off = new Set([...F, ...K, ...SW.off]), ids = [...off], par = new Map(ids.map(i => [i, i]));
   const fd = k => { while (par.get(k) !== k) { par.set(k, par.get(par.get(k))); k = par.get(k); } return k; };
   const ends = i => [[segs[i][0], segs[i][1]], [segs[i][2], segs[i][3]]], C = 0.5, grid = new Map();
@@ -186,7 +186,7 @@ export function furnLines3D(segs, keepBoxes = [], occ = 0.2) {
     if (dg.length >= 2) return;
     const lk = g.filter(i => lock.has(i)).length > g.length / 2;
     boxes.push(lk ? { b, h: 1.8, col: FURN_H['ロッカー'][1], name: 'ロッカー・棚（線の形から）' } : { b, h: 0.72, col: FURN_H['机・デスク'][1], name: '机・家具（線の形から）' }); });
-  return { off, boxes };
+  return { off, boxes, n: { furn: F.length, lock: K.length, single: SW.off.size, ratio: SW.ratio } };
 }
 /* 壁でない線（かつ「これ机だからね」・2026-12-10：長い机の列が天井までの壁になっていた）。
  * 壁は「2本線（間 6〜40cm・どちらも 90cm 以上・40cm 以上重なる）」と、両端が壁に付いた仕切り（2回までたどる）。
@@ -207,7 +207,8 @@ export function singleNonWall(segs) {
       const t1 = (t[0] - s[0]) * ux + (t[1] - s[1]) * uy, t2 = (t[2] - s[0]) * ux + (t[3] - s[1]) * uy;
       if (Math.min(L[i], Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2)) >= 0.4) { wall[i] = 1; break; } } }
   for (let i = 0; i < N; i++) if (wall[i]) pairLen += L[i];
-  if (!all || pairLen < all * 0.3) return { off: new Set(), groups: [] };
+  const ratio = all ? pairLen / all : 0;
+  if (!all || ratio < 0.08 || pairLen < 8) return { off: new Set(), groups: [], ratio };
   const touch = (x, y, i) => { for (const j of near(i)) { if (j !== i && wall[j] && sd(x, y, segs[j]) <= 0.03) return j; } return -1; };
   for (let k = 0; k < 2; k++) for (let i = 0; i < N; i++) { if (wall[i]) continue; const s = segs[i]; if (touch(s[0], s[1], i) >= 0 && touch(s[2], s[3], i) >= 0) wall[i] = 2; }
   const par = Array.from({ length: N }, (_, i) => i), fd = k => { while (par[k] !== k) { par[k] = par[par[k]]; k = par[k]; } return k; };
@@ -216,11 +217,18 @@ export function singleNonWall(segs) {
       if (sd(s[0], s[1], t) <= 0.03 || sd(s[2], s[3], t) <= 0.03 || sd(t[0], t[1], s) <= 0.03 || sd(t[2], t[3], s) <= 0.03) { const a = fd(i), b = fd(j); if (a !== b) par[a] = b; } } }
   const G = new Map(); for (let i = 0; i < N; i++) { if (wall[i]) continue; const r = fd(i); if (!G.has(r)) G.set(r, []); G.get(r).push(i); }
   const off = new Set(), groups = [];
+  /* 2本線の壁が近くに無い所（1本線で描いた別の図・別の棟）は、その場所では何もしない */
+  const pw = []; for (let i = 0; i < N; i++) if (wall[i] === 1) pw.push([(segs[i][0] + segs[i][2]) / 2, (segs[i][1] + segs[i][3]) / 2, L[i]]);
+  const pairNear = ids => { let b = [Infinity, Infinity, -Infinity, -Infinity]; ids.forEach(i => { const s = segs[i]; b = [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])]; });
+    let t = 0; pw.forEach(([x, y, l]) => { if (x >= b[0] - 2 && x <= b[2] + 2 && y >= b[1] - 2 && y <= b[3] + 2) t += l; }); return t; };
   G.forEach(ids => {
+    if (pairNear(ids) < 4) return;
+    { let b = [Infinity, Infinity, -Infinity, -Infinity]; ids.forEach(i => { const s = segs[i]; b = [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])]; });
+      if (Math.min(b[2] - b[0], b[3] - b[1]) >= 2.5) return; }   // 縦横とも 2.5m 以上に広がる物は部屋の壁（机の列・島は奥行 2.4m まで）
     const hits = []; ids.forEach(i => { const s = segs[i]; [[s[0], s[1]], [s[2], s[3]]].forEach(([x, y]) => { const j = touch(x, y, i); if (j >= 0) hits.push([j, x, y]); }); });
     if (hits.some((a, k) => hits.some((b, m) => m > k && a[0] !== b[0] && Math.hypot(a[1] - b[1], a[2] - b[2]) >= 0.5))) return;   // 壁と壁をつなぐ（扉・建具・間仕切り）
     ids.forEach(i => off.add(i)); groups.push(ids); });
-  return { off, groups };
+  return { off, groups, ratio };
 }
 /* 高さの書いてある壁（かつ「天井まで壁が伸びてたのは結構あった」・2026-12-10。図面に「H1800」「H=890」と書いた低い仕切り・腰壁、「垂壁H300」）。
  * 文字の 60cm 以内にあって、文字の横を通る線（60cm 以上）を探し、その線と、平行で 25cm 以内に重なる相手の線・両端をふさぐ短い線を1組にする。
@@ -317,7 +325,9 @@ export function toOld(p) {
     wire: { on: (d.lights || []).length > 0 || (d.outlets || []).length > 0, sw: 'e-sw1', cL: 'e-v16-2', cO: 'e-v20-2', extra: d.wireExtra ?? 10, out: (d.outlets || []).length > 0, link } };
   /* 配線の線と長さは新しい画面の計算（ブースは外の部屋のスイッチ、置いたスイッチ・つなぎ替え込み）をそのまま見せる */
   const wire = { paths: W.paths, home: W.home, sws: [], lights: [], lenL: W.lenL, lenO: W.lenO, lenH: W.lenH, circ: W.circ, autoSw: 0, nL: W.nL, nO: W.nO, panel: (d.panels || (d.panel ? [{ id: 'P1', x: d.panel[0], y: d.panel[1] }] : [])).length > 0, far: W.far, noSw: 0 };
-  return { plan: P, fix, cur, wire };
+  /* 3Dで壁にしなかった線の数（図面を送らなくても、どの決まりが効いたかを画面で見て直せるように） */
+  const stats = { all: segs0.length, wall: P.segs.length, furn: (FL.n || {}).furn || 0, lock: (FL.n || {}).lock || 0, single: (FL.n || {}).single || 0, ratio: Math.round(((FL.n || {}).ratio || 0) * 100), stair: ST.size, height: HW.off.size, hboxes: HW.boxes.length, boxes: FL.boxes.length, doors: fix.doors.length, doorsAll: (d.doors || []).length };
+  return { plan: P, fix, cur, wire, stats };
 }
 
 /* 図が2つ以上ある図面（1階・2階、現況・プラン など）で、1つの図だけを3Dにする：図の範囲（box＝[x0,y0,x1,y1]）の中の物だけにした案件の写しを作る。
@@ -403,6 +413,11 @@ async function open3D0(p0, { onClose, sheet = null, sheets = [] } = {}) {
   if (inner) throw new Error(inner);
 
   f.style.visibility = 'visible'; cover.remove();
+  /* 左下に小さく、3Dで壁にしなかった線の数を出す（押すと消える） */
+  try { const S = W.__k3.stats; if (S) { const n = W.document.createElement('div');
+    n.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;background:rgba(255,255,255,.88);color:#333;font:11px/1.4 sans-serif;padding:4px 8px;border-radius:6px;max-width:70vw';
+    n.textContent = `線 ${S.all}本のうち壁 ${S.wall}本／家具 ${S.furn}・棚 ${S.lock}・机など ${S.single}・階段 ${S.stair}・高さの文字 ${S.height}（箱 ${S.hboxes}）／2本線の壁 ${S.ratio}%／ドア ${S.doors}/${S.doorsAll}`;
+    n.onclick = () => n.remove(); (W.document.getElementById('k3d') || W.document.body).appendChild(n); } } catch (e) { /* 出せなくても3Dは使える */ }
   const btn = W.document.querySelector('#k3d .k3close');
   /* 図を1つだけ出している時は、3Dで足した窓を元の案件に戻さない（ほかの図の窓が消えるため） */
   if (btn) { btn.textContent = '閉じる'; btn.onclick = e => { e.preventDefault(); let wins = null; if (!sheet) { try { wins = JSON.parse(W.eval('JSON.stringify(current.win3d||[])')); } catch (er) { /* 読めなければそのまま */ } } close3D(); onClose && onClose(wins); }; }
