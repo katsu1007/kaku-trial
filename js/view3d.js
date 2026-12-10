@@ -170,7 +170,8 @@ export function furnLines3D(segs, keepBoxes = [], occ = 0.2) {
   const S = segs.map(s => [s[0], s[1], s[2], s[3], 0]);
   let F = [], K = []; try { F = furnitureLines(S, () => true, { keepBoxes, occ }); } catch (e) { F = []; }
   try { K = lockerLines(S, () => true, { keepBoxes }); } catch (e) { K = []; }
-  const lock = new Set(K), off = new Set([...F, ...K]), ids = [...off], par = new Map(ids.map(i => [i, i]));
+  let SW = { off: new Set() }; try { SW = singleNonWall(segs); } catch (e) { SW = { off: new Set() }; }
+  const lock = new Set(K), off = new Set([...F, ...K, ...SW.off]), ids = [...off], par = new Map(ids.map(i => [i, i]));
   const fd = k => { while (par.get(k) !== k) { par.set(k, par.get(par.get(k))); k = par.get(k); } return k; };
   const ends = i => [[segs[i][0], segs[i][1]], [segs[i][2], segs[i][3]]], C = 0.5, grid = new Map();
   ids.forEach(i => ends(i).forEach(q => { const key = Math.floor(q[0] / C) + ',' + Math.floor(q[1] / C); if (!grid.has(key)) grid.set(key, []); grid.get(key).push([i, q]); }));
@@ -179,12 +180,76 @@ export function furnLines3D(segs, keepBoxes = [], occ = 0.2) {
   const G = new Map(); ids.forEach(i => { const r = fd(i); if (!G.has(r)) G.set(r, []); G.get(r).push(i); });
   const boxes = [];
   G.forEach(g => { let b = [Infinity, Infinity, -Infinity, -Infinity]; g.forEach(i => { const s = segs[i]; b = [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])]; });
-    const w = b[2] - b[0], h = b[3] - b[1]; if (Math.max(w, h) > 6 || w * h < 0.04 || Math.min(w, h) < 0.15) return;   // 細い物（ドアの開く線など）は箱にしない（線は壁にもしない）
+    const w = b[2] - b[0], h = b[3] - b[1]; if (Math.max(w, h) > 6 || g.length < 3 || w * h < 0.04 || Math.min(w, h) < 0.15) return;   // 細い物（ドアの開く線など）は箱にしない（線は壁にもしない）
     /* × の印（工事対象外など。斜めの線が2本以上交わる）は箱にしない */
     const dg = g.filter(i => { const s = segs[i], a = Math.abs(Math.atan2(s[3] - s[1], s[2] - s[0]) * 180 / Math.PI) % 90; return a > 20 && a < 70 && Math.hypot(s[2] - s[0], s[3] - s[1]) > 0.5; });
     if (dg.length >= 2) return;
     const lk = g.filter(i => lock.has(i)).length > g.length / 2;
     boxes.push(lk ? { b, h: 1.8, col: FURN_H['ロッカー'][1], name: 'ロッカー・棚（線の形から）' } : { b, h: 0.72, col: FURN_H['机・デスク'][1], name: '机・家具（線の形から）' }); });
+  return { off, boxes };
+}
+/* 壁でない線（かつ「これ机だからね」・2026-12-10：長い机の列が天井までの壁になっていた）。
+ * 壁は「2本線（間 6〜40cm・どちらも 90cm 以上・40cm 以上重なる）」と、両端が壁に付いた仕切り（2回までたどる）。
+ * それ以外の線をつないだかたまりのうち、50cm 以上離れた別々の壁の線の間をつながない物（扉・建具枠・間仕切りではない物）は壁にしない。
+ * 2本線の壁が少ない図面（1本線で描いた間取り）では何もしない。返す物：{ off: 線の番号の Set, groups: [[線の番号…]…] } */
+export function singleNonWall(segs) {
+  const N = segs.length, L = segs.map(s => Math.hypot(s[2] - s[0], s[3] - s[1])), C = 1, grid = new Map();
+  const put = (i, gx, gy) => { const k = gx * 100003 + gy; let v = grid.get(k); if (!v) grid.set(k, v = []); v.push(i); };
+  for (let i = 0; i < N; i++) { const s = segs[i]; const a = Math.floor((Math.min(s[0], s[2]) - 0.45) / C), b = Math.floor((Math.max(s[0], s[2]) + 0.45) / C), c = Math.floor((Math.min(s[1], s[3]) - 0.45) / C), d = Math.floor((Math.max(s[1], s[3]) + 0.45) / C);
+    if ((b - a + 1) * (d - c + 1) > 900) continue; for (let x = a; x <= b; x++) for (let y = c; y <= d; y++) put(i, x, y); }
+  const near = i => { const s = segs[i], o = new Set(), a = Math.floor(Math.min(s[0], s[2]) / C), b = Math.floor(Math.max(s[0], s[2]) / C), c = Math.floor(Math.min(s[1], s[3]) / C), d = Math.floor(Math.max(s[1], s[3]) / C);
+    if ((b - a + 1) * (d - c + 1) > 900) return o; for (let x = a; x <= b; x++) for (let y = c; y <= d; y++) (grid.get(x * 100003 + y) || []).forEach(j => o.add(j)); return o; };
+  const sd = (x, y, t) => { const dx = t[2] - t[0], dy = t[3] - t[1], l2 = dx * dx + dy * dy, u = l2 ? Math.max(0, Math.min(1, ((x - t[0]) * dx + (y - t[1]) * dy) / l2)) : 0; return Math.hypot(x - t[0] - u * dx, y - t[1] - u * dy); };
+  const wall = new Uint8Array(N); let pairLen = 0, all = 0;
+  for (let i = 0; i < N; i++) { all += L[i]; if (L[i] < 0.9) continue; const s = segs[i], ux = (s[2] - s[0]) / L[i], uy = (s[3] - s[1]) / L[i];
+    for (const j of near(i)) { if (j === i || L[j] < 0.9) continue; const t = segs[j]; if (Math.abs(ux * (t[3] - t[1]) - uy * (t[2] - t[0])) / L[j] > 0.03) continue;
+      const dd = Math.abs((t[0] - s[0]) * uy - (t[1] - s[1]) * ux); if (dd < 0.06 || dd > 0.40) continue;
+      const t1 = (t[0] - s[0]) * ux + (t[1] - s[1]) * uy, t2 = (t[2] - s[0]) * ux + (t[3] - s[1]) * uy;
+      if (Math.min(L[i], Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2)) >= 0.4) { wall[i] = 1; break; } } }
+  for (let i = 0; i < N; i++) if (wall[i]) pairLen += L[i];
+  if (!all || pairLen < all * 0.3) return { off: new Set(), groups: [] };
+  const touch = (x, y, i) => { for (const j of near(i)) { if (j !== i && wall[j] && sd(x, y, segs[j]) <= 0.03) return j; } return -1; };
+  for (let k = 0; k < 2; k++) for (let i = 0; i < N; i++) { if (wall[i]) continue; const s = segs[i]; if (touch(s[0], s[1], i) >= 0 && touch(s[2], s[3], i) >= 0) wall[i] = 2; }
+  const par = Array.from({ length: N }, (_, i) => i), fd = k => { while (par[k] !== k) { par[k] = par[par[k]]; k = par[k]; } return k; };
+  for (let i = 0; i < N; i++) { if (wall[i]) continue; const s = segs[i];
+    for (const j of near(i)) { if (j <= i || wall[j]) continue; const t = segs[j];
+      if (sd(s[0], s[1], t) <= 0.03 || sd(s[2], s[3], t) <= 0.03 || sd(t[0], t[1], s) <= 0.03 || sd(t[2], t[3], s) <= 0.03) { const a = fd(i), b = fd(j); if (a !== b) par[a] = b; } } }
+  const G = new Map(); for (let i = 0; i < N; i++) { if (wall[i]) continue; const r = fd(i); if (!G.has(r)) G.set(r, []); G.get(r).push(i); }
+  const off = new Set(), groups = [];
+  G.forEach(ids => {
+    const hits = []; ids.forEach(i => { const s = segs[i]; [[s[0], s[1]], [s[2], s[3]]].forEach(([x, y]) => { const j = touch(x, y, i); if (j >= 0) hits.push([j, x, y]); }); });
+    if (hits.some((a, k) => hits.some((b, m) => m > k && a[0] !== b[0] && Math.hypot(a[1] - b[1], a[2] - b[2]) >= 0.5))) return;   // 壁と壁をつなぐ（扉・建具・間仕切り）
+    ids.forEach(i => off.add(i)); groups.push(ids); });
+  return { off, groups };
+}
+/* 高さの書いてある壁（かつ「天井まで壁が伸びてたのは結構あった」・2026-12-10。図面に「H1800」「H=890」と書いた低い仕切り・腰壁、「垂壁H300」）。
+ * 文字の 60cm 以内にあって、文字の横を通る線（60cm 以上）を探し、その線と、平行で 25cm 以内に重なる相手の線・両端をふさぐ短い線を1組にする。
+ * 低い仕切りは、その高さの箱にする（向きが縦横の物だけ）。垂れ壁は床から立てない。返す物：{ off: 線の番号の Set, boxes } */
+export function heightWalls(segs, texts = []) {
+  const off = new Set(), boxes = [];
+  const T = (texts || []).map(t => ({ s: String(t.t || '').normalize('NFKC').replace(/\s/g, ''), x: +t.x, y: +t.y })).filter(t => isFinite(t.x) && isFinite(t.y));
+  const len = s => Math.hypot(s[2] - s[0], s[3] - s[1]);
+  const pd = (x, y, s) => { const L = len(s), ux = (s[2] - s[0]) / L, uy = (s[3] - s[1]) / L, t = (x - s[0]) * ux + (y - s[1]) * uy; return { d: Math.abs((x - s[0]) * uy - (y - s[1]) * ux), t, L, ux, uy }; };
+  T.forEach(t => {
+    const m = /^(垂壁|垂れ壁|下がり壁)?H[=:]?(\d{3,4})(mm)?$/i.exec(t.s); if (!m) return;
+    const hang = !!m[1], h = +m[2] / 1000; if (!hang && (h < 0.3 || h > 2.4)) return; if (hang && (h < 0.1 || h > 1.5)) return;
+    let best = -1, bd = 0.6;
+    segs.forEach((s, i) => { if (off.has(i)) return; const q = pd(t.x, t.y, s); if (q.L < 0.6 || q.t < -0.3 || q.t > q.L + 0.3) return; if (q.d < bd) { bd = q.d; best = i; } });
+    if (best < 0) return;
+    const s0 = segs[best], q0 = pd(s0[0], s0[1], s0), G = [best];
+    segs.forEach((s, i) => { if (i === best || off.has(i)) return; const L = len(s); if (L < 0.3) return; const ux = (s[2] - s[0]) / L, uy = (s[3] - s[1]) / L; if (Math.abs(ux * q0.uy - uy * q0.ux) > 0.03) return;
+      const a = pd(s[0], s[1], s0), b = pd(s[2], s[3], s0); if (a.d > 0.25 || Math.abs(a.d - b.d) > 0.02) return;
+      const ov = Math.min(q0.L, Math.max(a.t, b.t)) - Math.max(0, Math.min(a.t, b.t)); if (ov >= 0.5 * Math.min(q0.L, L)) G.push(i); });
+    const ep = []; G.forEach(i => { const s = segs[i]; ep.push([s[0], s[1]], [s[2], s[3]]); });
+    segs.forEach((s, i) => { if (G.includes(i) || off.has(i) || len(s) > 0.3) return; if ([[s[0], s[1]], [s[2], s[3]]].every(p => ep.some(e => Math.hypot(p[0] - e[0], p[1] - e[1]) <= 0.03))) G.push(i); });
+    G.forEach(i => off.add(i));
+    if (hang) return;
+    const xs = [], ys = []; G.forEach(i => { const s = segs[i]; xs.push(s[0], s[2]); ys.push(s[1], s[3]); });
+    const axis = Math.abs(q0.ux) < 0.035 || Math.abs(q0.uy) < 0.035; if (!axis) return;
+    let b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    if (b[2] - b[0] < 0.06) b = [b[0] - 0.03, b[1], b[2] + 0.03, b[3]]; if (b[3] - b[1] < 0.06) b = [b[0], b[1] - 0.03, b[2], b[3] + 0.03];
+    boxes.push({ b, h, col: [0.86, 0.86, 0.84], name: `低い壁（図面の H${m[2]}）` });
+  });
   return { off, boxes };
 }
 /* ドアの付け根（蝶番）の 25cm 以内に壁の線が無いドアは、3Dに出さない（部屋の真ん中に浮いたドア。楕円の長いす・カウンターの戸を、ドアと見たもの） */
@@ -207,8 +272,9 @@ export function toOld(p) {
   let FL = { off: new Set(), boxes: [] }, ST = new Set();
   try { FL = furnLines3D(segs0, FXB); } catch (e) { console.warn('3D：家具の線を見分けられませんでした', e); }
   try { ST = stairLines(segs0); } catch (e) { console.warn('3D：階段の段を見分けられませんでした', e); }
-  const segs1 = segs0.filter((s, i) => !FL.off.has(i) && !ST.has(i));
-  const FB2 = FB.concat(FL.boxes.filter(o => !SF.length || inSF((o.b[0] + o.b[2]) / 2, (o.b[1] + o.b[3]) / 2)));
+  let HW = { off: new Set(), boxes: [] }; try { HW = heightWalls(segs0, (d.src2 && d.src2.texts) || []); } catch (e) { console.warn('3D：高さの文字を使えませんでした', e); }
+  const segs1 = segs0.filter((s, i) => !FL.off.has(i) && !ST.has(i) && !HW.off.has(i));
+  const FB2 = FB.concat(HW.boxes, FL.boxes.filter(o => !SF.length || inSF((o.b[0] + o.b[2]) / 2, (o.b[1] + o.b[3]) / 2)));
   const P = { segs: SF.length ? wallSegs(segs1, SF, (d.fixtures || []).filter(x => x && x.b && x.t !== 'other').map(x => x.b)) : segs1, dsegs: plan.dsegs || [], titles: plan.titles || [], furn: FB2,
     faces: plan.faces.filter(f => ids.has(f.i)).map((f, k) => ({ i: f.i, no: (f.no || k + 1), name: f.name || '', area: f.area, peri: f.peri, ch: f.ch || 0, poly: f.poly, bb: bbOf(f.poly) })) };
   /* 部屋の名前の札：前は区画の外の四角（bb）が渡っていなかったので、全部の札が座標の 0,0 に重なっていた（「受 事 区画90 イレ 袋」のように重なって読めない）。
