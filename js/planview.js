@@ -50,6 +50,7 @@ const gridOn = () => { try { return localStorage.getItem('kaku-grid') === '1'; }
 const txtOn = () => { try { return localStorage.getItem('kaku-dtext') !== '0'; } catch (e) { return true; } };   // 図面の文字（最初は出す）
 const symOn = () => { try { return localStorage.getItem('kakugen-sym') !== '0'; } catch (e) { return true; } };   // シンボルの色（最初は出す）
 const rjOn = () => { try { return localStorage.getItem('kakugen-rjudge') !== '0'; } catch (e) { return true; } };   // 部屋の見分けの色（最初は出す）
+const allOn = () => { try { return localStorage.getItem('kakugen-alllines') !== '0'; } catch (e) { return true; } };   // 使わなかった線も出す（最初は出す）
 const znOn = () => { try { return localStorage.getItem('kakugen-zones') !== '0'; } catch (e) { return true; } };   // ゾーン分けの色（最初は出す）
 
 /* シンボルの色の印：判定の色で塗り＋枠＋名前。選んだ物（on）は枠を太くして目立たせる。
@@ -93,11 +94,14 @@ export function planView(box, plan, opt = {}) {
   const lw = Math.max(W, H) / 900;
   const pathOf = S => S.map(s => `M${s[0]} ${-s[1]}L${s[2]} ${-s[3]}`).join('');
   const fs = Math.max(W, H) / 60;
+  /* 読み取りが部屋の区切りに使わなかった線（机・棚・寸法など）と、人が外した線。「全」で図面のまま薄く出す（部屋の区切りには使わない。数字は変わらない） */
+  const allLines = [...(plan.ignSegs || []), ...(plan.offSegs || [])];
   const gid = 'pvAll' + Math.random().toString(36).slice(2, 8);
   box.innerHTML = `<div class="pv-wrap"><svg class="pv" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><g id="${gid}">
       ${opt.bg ? `<image class="pv-bg" href="${opt.bg.src}" x="0" y="0" width="${opt.bg.w * opt.bg.s}" height="${opt.bg.h * opt.bg.s}" preserveAspectRatio="none" opacity=".35" pointer-events="none" ${bgOn() ? '' : 'display="none"'}/>` : ''}
       <g class="faces"></g>
       <path d="${pathOf(plan.dsegs || [])}" fill="none" stroke="var(--faint)" stroke-width="1" vector-effect="non-scaling-stroke" stroke-dasharray="4 3"/>
+      ${allLines.length ? `<path class="pv-all" d="${pathOf(allLines)}" fill="none" stroke="var(--text)" stroke-width="1" vector-effect="non-scaling-stroke" stroke-linecap="round" opacity=".4" pointer-events="none" ${allOn() ? '' : 'display="none"'}/>` : ''}
       <path d="${pathOf(plan.segs)}" fill="none" stroke="var(--text)" stroke-width="1" vector-effect="non-scaling-stroke" stroke-linecap="round" opacity=".85"/>
       ${(plan.gsegs || []).length ? `<path class="pv-grid" d="${pathOf(plan.gsegs)}" fill="none" stroke="#e5534b" stroke-width="${lw}" stroke-dasharray="${lw * 14} ${lw * 3} ${lw * 2} ${lw * 3}" opacity=".75" pointer-events="none" ${gridOn() ? '' : 'display="none"'}/>` : ''}
       ${opt.fixG ? `<path d="${opt.fixG}" transform="scale(0.001,0.001)" fill="none" stroke="var(--text)" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".8" pointer-events="none"/>` : ''}
@@ -112,7 +116,7 @@ export function planView(box, plan, opt = {}) {
       <g class="pv-mask" pointer-events="none"></g></g></svg>
     <div class="pv-note" hidden>拡大すると、区画の番号が出ます</div>
     <div class="pv-loupe" hidden><svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><use href="#${gid}"/><g class="lp-mark"></g></svg></div>
-    <div class="pv-tools">${opt.extraTools || ''}${opt.bg ? `<button class="iconbtn pv-gridbtn ${bgOn() ? 'on' : ''}" data-z="bg" aria-pressed="${bgOn()}" title="下に敷いた図を出す・隠す">図</button>` : ''}${(plan.gsegs || []).length ? `<button class="iconbtn pv-gridbtn ${gridOn() ? 'on' : ''}" data-z="grid" aria-pressed="${gridOn()}" title="通り芯を出す・隠す">芯</button>` : ''}${opt.dtexts ? `<button class="iconbtn pv-gridbtn ${txtOn() ? 'on' : ''}" data-z="txt" aria-pressed="${txtOn()}" title="図面の文字を出す・隠す">字</button>` : ''}${opt.symbols ? `<button class="iconbtn pv-gridbtn ${symOn() ? 'on' : ''}" data-z="sym" aria-pressed="${symOn()}" title="シンボルの色を出す・隠す">符</button>` : ''}${opt.roomJudge ? `<button class="iconbtn pv-gridbtn ${rjOn() ? 'on' : ''}" data-z="rj" aria-pressed="${rjOn()}" title="部屋の見分けの色を出す・隠す">室</button>` : ''}${opt.zones ? `<button class="iconbtn pv-gridbtn ${znOn() ? 'on' : ''}" data-z="zone" aria-pressed="${znOn()}" title="ゾーン分けの色を出す・隠す">ゾ</button>` : ''}<button class="iconbtn" data-z="in" aria-label="拡大">＋</button><button class="iconbtn" data-z="out" aria-label="縮小">－</button><button class="iconbtn" data-z="fit" aria-label="全体を表示">⤢</button></div></div>`;
+    <div class="pv-tools">${opt.extraTools || ''}${opt.bg ? `<button class="iconbtn pv-gridbtn ${bgOn() ? 'on' : ''}" data-z="bg" aria-pressed="${bgOn()}" title="下に敷いた図を出す・隠す">図</button>` : ''}${(plan.gsegs || []).length ? `<button class="iconbtn pv-gridbtn ${gridOn() ? 'on' : ''}" data-z="grid" aria-pressed="${gridOn()}" title="通り芯を出す・隠す">芯</button>` : ''}${allLines.length ? `<button class="iconbtn pv-gridbtn ${allOn() ? 'on' : ''}" data-z="all" aria-pressed="${allOn()}" title="部屋の区切りに使っていない線（机・棚・寸法など）も出す・隠す">全</button>` : ''}${opt.dtexts ? `<button class="iconbtn pv-gridbtn ${txtOn() ? 'on' : ''}" data-z="txt" aria-pressed="${txtOn()}" title="図面の文字を出す・隠す">字</button>` : ''}${opt.symbols ? `<button class="iconbtn pv-gridbtn ${symOn() ? 'on' : ''}" data-z="sym" aria-pressed="${symOn()}" title="シンボルの色を出す・隠す">符</button>` : ''}${opt.roomJudge ? `<button class="iconbtn pv-gridbtn ${rjOn() ? 'on' : ''}" data-z="rj" aria-pressed="${rjOn()}" title="部屋の見分けの色を出す・隠す">室</button>` : ''}${opt.zones ? `<button class="iconbtn pv-gridbtn ${znOn() ? 'on' : ''}" data-z="zone" aria-pressed="${znOn()}" title="ゾーン分けの色を出す・隠す">ゾ</button>` : ''}<button class="iconbtn" data-z="in" aria-label="拡大">＋</button><button class="iconbtn" data-z="out" aria-label="縮小">－</button><button class="iconbtn" data-z="fit" aria-label="全体を表示">⤢</button></div></div>`;
   const svg = box.querySelector('svg');
   /* 区画の番号の字：区画の大きさに合わせた大きさにして、画面で小さすぎて読めない字（7px 未満）は出さない。
    * 区画が何百もある図面で、字が重なって図が見えなくなるため。拡大すると、その大きさで読める区画から順に出る */
@@ -129,10 +133,25 @@ export function planView(box, plan, opt = {}) {
       /* 上に重ねる印（測った長さなど）で、画面の大きさを決めた物：data-px＝字の大きさ（px）、data-r＝丸の半径（px）。拡大しても画面で同じ大きさ */
       svg.querySelectorAll('.overlay [data-px]').forEach(t => { const px = +t.dataset.px; t.setAttribute('font-size', px / sc); t.setAttribute('stroke-width', px * 0.25 / sc); });
       svg.querySelectorAll('.overlay [data-r]').forEach(c => c.setAttribute('r', +c.dataset.r / sc));
+      /* 「拡大しても画面で同じ太さ」の線：iPhone では vector-effect が効かず、拡大すると枠が太い帯になっていた（かつ「線を細く」・2026-12-10）。
+       * 太さ（と点線の間隔）を、今の拡大に合わせてここで計算し直す。最初に元の値を data に覚えて、vector-effect は外す */
+      svg.querySelectorAll('[vector-effect="non-scaling-stroke"], [data-nsw]').forEach(el => {
+        if (el.dataset.nsw == null) {
+          el.dataset.nsw = el.getAttribute('stroke-width') || '1';
+          const da = el.getAttribute('stroke-dasharray'); if (da) el.dataset.nda = da;
+          const m = /scale\(\s*([\d.eE+-]+)/.exec(el.getAttribute('transform') || ''); if (m) el.dataset.nk = m[1];
+          el.removeAttribute('vector-effect');
+        }
+        const k = 1 / sc / (+el.dataset.nk || 1);
+        el.setAttribute('stroke-width', +el.dataset.nsw * k);
+        if (el.dataset.nda) el.setAttribute('stroke-dasharray', el.dataset.nda.split(/[\s,]+/).filter(Boolean).map(v => +v * k).join(' '));
+      });
       const note = box.querySelector('.pv-note'); if (note) note.hidden = !hid;
     });
   }
   const set = () => { svg.setAttribute('viewBox', vb.join(' ')); vis(); };
+  /* 描き直した印（区画・シンボル・上に重ねる印）も、線の太さを今の拡大に合わせる */
+  try { new MutationObserver(() => vis()).observe(svg, { childList: true, subtree: true }); } catch (e) { /* 無くても描ける */ }
   set();
   /* 図面の縦横の比に合わせて高さを決める（横長の図面で下が空かないように） */
   const fitH = () => { if (!box.isConnected) { window.removeEventListener('resize', fitH); return; }   // 描き直して外れた図面の分は外す（描き直すたびに溜まっていた）
@@ -357,6 +376,9 @@ export function planView(box, plan, opt = {}) {
       z.classList.toggle('on', on); z.setAttribute('aria-pressed', on); return; }
     if (z.dataset.z === 'zone') { const on = !znOn(); try { localStorage.setItem('kakugen-zones', on ? '1' : '0'); } catch (e2) { /* 覚えられなくても切り替える */ }
       const g = svg.querySelector('.zones'); if (g) { if (on) g.removeAttribute('display'); else g.setAttribute('display', 'none'); }
+      z.classList.toggle('on', on); z.setAttribute('aria-pressed', on); return; }
+    if (z.dataset.z === 'all') { const on = !allOn(); try { localStorage.setItem('kakugen-alllines', on ? '1' : '0'); } catch (e2) { /* 覚えられなくても切り替える */ }
+      const g = svg.querySelector('.pv-all'); if (g) { if (on) g.removeAttribute('display'); else g.setAttribute('display', 'none'); }
       z.classList.toggle('on', on); z.setAttribute('aria-pressed', on); return; }
     if (z.dataset.z === 'txt') { const on = !txtOn(); try { localStorage.setItem('kaku-dtext', on ? '1' : '0'); } catch (e2) { /* 覚えられなくても切り替える */ }
       const g = svg.querySelector('.dtexts'); if (g) { if (on) g.removeAttribute('display'); else g.setAttribute('display', 'none'); }
