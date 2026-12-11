@@ -1,4 +1,5 @@
 import { floorShapeOf, floorScopeCoverage, recognizeFloor } from './floor-shape.js';
+import { wallGaps, passBoxes, floorGapOf, edgeObjects, gapAddArea } from './wallgap.js';
 /* 案件の画面：① 現場 → ② 部屋 → ③ 工事 → ④ 確認 → ⑤ 書類 */
 import { state, registerView, setTop, go, touch, opts, findProject, masterItems, categories, removeProject, restoreProject, newProject, flush, trackUndo, paintUndo, stepUndo, rebaseUndo, resetUndo } from './app.js';
 import { lineSource, SOURCE_LABEL, roomGeom, lineQty, netQty, totals, check, MEASURES, KINDS, isRoomBased, hatsuCalc, hatsuItem, cutItem, ZANDO_F, wallGroup, lineBasis, okState, okMark, hasCode, missingWaste, isDemoArea, wasteRows } from './calc.js';
@@ -274,6 +275,14 @@ function finChips(p, r) {
   const list = SLOTS.filter(s => f[s.k]).map(s => `<span class="chip">${s.part}${s.role ? s.role === '仕上げ' ? '' : s.role : ''} <b>${esc(nm(f[s.k]))}</b></span>`);
   return `<div class="chips" style="margin:0 0 10px">${list.length ? list.join('') : `<span class="small muted">仕上げはまだです。「仕上げ」で床・壁・天井・巾木を選べます。</span>`}</div>`;
 }
+/* 壁ぎわの物の下の床：物ごとに「下も床に入れる」のチェック（外すと、その分を部屋の床から引く） */
+const OBJ_NUM = n => (n <= 20 ? String.fromCharCode(0x2460 + n - 1) : `(${n})`);
+function objCheckList(r, p) {
+  const OFF = (p.drawing && p.drawing.objOff) || {}, L = r.objs || [], offA = Math.round(L.reduce((a, x) => a + (OFF[x.key] ? x.area : 0), 0) * 100) / 100;
+  return `<details class="small" style="margin-bottom:8px"${offA > 0 ? ' open' : ''}><summary>壁ぎわの物 ${L.length} 個：下の床も部屋に入れています${offA > 0 ? `（外した分 ${offA}㎡ を引いています）` : ''}</summary>
+    <div class="muted" style="margin:4px 0">図面の番号の枠の物です。下に床を張らない物はチェックを外してください。外した分だけ部屋の床の㎡が減ります。</div>
+    ${L.map((x, k) => `<label class="row" style="gap:8px;align-items:center;min-height:36px"><input type="checkbox" data-objk="${esc(x.key)}" data-obja="${x.area}"${OFF[x.key] ? '' : ' checked'}><span>${OBJ_NUM(k + 1)} ${esc(x.name)}　${x.area}㎡</span></label>`).join('')}</details>`;
+}
 function roomCard(r, i, p) {
   const free = r.shape === 'free';
   const num = (k, label, unit, hint = '', step = '0.01') => `<label class="f">${label}${hint ? `<span class="hint">${hint}</span>` : ''}<div class="unitwrap"><input class="in num" inputmode="decimal" type="number" step="${step}" min="0" data-rk="${k}" value="${esc(r[k] ?? '')}"><span>${unit}</span></div></label>`;
@@ -285,6 +294,7 @@ function roomCard(r, i, p) {
     <div class="rtot" data-out="room:${r.id}"></div>
     ${finChips(p, r)}
     ${r.src === 'plan' && r.holes && r.holes.area > 0 ? `<div class="row small" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;align-items:center"><span class="${r.noHoles ? 'muted' : ''}">机・棚などで囲まれた所 ${r.holes.area}㎡ を床に${r.noHoles ? '足していません' : '足しています（図面では部屋の色で塗っています）'}</span><button class="btn sm" data-act="holeToggle" style="min-height:36px">${r.noHoles ? '床に足す' : '足さない'}</button></div>` : ''}
+    ${r.src === 'plan' && (r.objs || []).length ? objCheckList(r, p) : ''}
     ${r.src === 'plan' && r.out ? `<div class="small" style="margin-bottom:8px;color:var(--warn)">工事対象外の範囲：床・天井から ${r.out.area}㎡、壁・巾木から 長さ ${r.out.perim}m を引いています（図面の「線を外す・対象外」で直せます）</div>` : ''}
     <div class="row" style="margin-bottom:10px"><span class="small muted">形</span><div class="seg"><button data-shape="rect" class="${free ? '' : 'on'}">四角（幅×奥行）</button><button data-shape="free" class="${free ? 'on' : ''}">面積で入れる（L字など）</button></div></div>
     <div class="rfields">
@@ -1502,19 +1512,50 @@ function snapPt(plan, x, y, tol) {
   return [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
 }
 
+/* 図面に塗る床の形と㎡：洗面台の下まで続く床（floorShapes）と、箱の下・裏・脇の隙間（floorGaps）を合わせた物。どちらも無ければ null */
+function floorOf(d, f) {
+  const s = floorShapeOf(d, f), g = floorGapOf(d, f); if (!s && !g) return null;
+  return { rings: [...(s ? s.rings : [f.poly]), ...(g ? g.rings : [])], area: (s ? s.area : f.area) + gapAddArea(f, g, s) };
+}
+/* 壁ぎわの物の候補：浅い家具のかたまり（衛生器具は除く）（短い辺 15cm〜1.2m・長い辺 80cm〜5m。椅子のような小さい物は動かせるので出さない） */
+const objItemCache = new WeakMap(), MOVABLE = /(机|デスク|テーブル|椅子|チェア|ソファ|スツール|ワゴン|ベンチ)/, SANITARY = /(便器|小便|大便|洗面|手洗|流し|浴槽|ユニットバス|SK|水栓|シャワー|紙巻)/,
+  ovl = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+function objItems(d) {
+  const fx = d.fixtures || [], fu = d.furn || [], c = objItemCache.get(d); if (c && c.fx === fx && c.fu === fu) return c.list;
+  let S = []; try { S = symList(d); } catch (e) { S = []; }
+  const cat = new Map(S.filter(s => s.verdict === 'hit' && s.category).map(s => [s.k, s.category]));
+  const box = b => [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])], keyOf = b => 'o' + b.map(v => v.toFixed(2)).join(',');
+  const list = [];
+  /* 衛生器具（便器・洗面台・流しなど）は出さない。トイレは基本全面改修なので、下の床を施工するかの判断は要らない（かつ・2026-12-11）。家具だけ */
+  fu.forEach((x, k) => { if (!x || !x.b || x.door) return; const b = box(x.b), w = b[2] - b[0], h = b[3] - b[1], lo = Math.min(w, h), hi = Math.max(w, h);
+    if (lo < 0.15 || lo > 1.2 || hi < 0.8 || hi > 5) return; const nm = cat.get(10000 + k); if (nm && (MOVABLE.test(nm) || SANITARY.test(nm))) return;
+    if (fx.some(f => { if (!f || !f.b || f.t === 'other') return false; const q = box(f.b), cx = (q[0] + q[2]) / 2, cy = (q[1] + q[3]) / 2; return (cx >= b[0] && cx <= b[2] && cy >= b[1] && cy <= b[3]) || ovl(q, b) > 0.5 * w * h; })) return;   // 衛生器具が中にある・重なる家具のかたまり（洗面カウンター・ブースなど）も出さない   // 机・椅子などは動かせるので出さない（下は床のまま）
+    list.push({ b, key: keyOf(b), name: nm || (lo <= 0.7 ? 'カウンター・棚など' : '家具など') }); });
+  objItemCache.set(d, { fx, fu, list }); return list;
+}
+/* 部屋の壁ぎわの物と、その下の床の㎡（js/wallgap.js の edgeObjects）。objOff に入っている物は床から引く */
+function roomObjs(p, F) {
+  const d = p.drawing; if (!d || !F.length) return [];
+  const R = F.map(f => { const s = floorShapeOf(d, f), g = floorGapOf(d, f); return { main: s ? s.rings : [f.poly], gap: g ? g.rings : [] }; });
+  const inR = (x, y, rings) => { let k = 0; for (const P of rings) if (P && P.length >= 3 && pip(x, y, P)) k++; return k % 2 === 1; };
+  const inFloor = (x, y) => R.some(o => inR(x, y, o.main) || inR(x, y, o.gap));
+  const edges = []; R.forEach(o => [...o.main, ...o.gap].forEach(P => { if (!P) return; for (let k = 0; k < P.length; k++) { const a = P[k], b = P[(k + 1) % P.length]; edges.push([a[0], a[1], b[0], b[1]]); } }));
+  try { return edgeObjects({ items: objItems(d), inFloor, edges, roomArea: F.reduce((a, f) => a + (f.area || 0), 0) }); } catch (e) { console.warn('壁ぎわの物を数えられませんでした', e); return []; }
+}
 /* 区画の部屋の広さ・周り（③工事からも使う） */
 function planGeo(p, ids) { const plan = p.drawing.plan, S = new Set(ids), F = ids.map(i => plan.faces.find(f => f.i === i)).filter(Boolean), g = groupGeom(F);
     /* 家具の下までたどった床（f.floor）は、輪郭の中が全部床なので、囲まれた所は足さない（二重に数えない） */
-    let h = { area: 0, runs: [] }; const Fh = F.filter(f => !f.floor && !floorShapeOf(p.drawing, f)); try { if (Fh.length) h = roomHoles(Fh, plan.faces.filter(f => !Fh.includes(f)).flatMap(f => (floorShapeOf(p.drawing, f)?.rings || [f.poly]).map(poly => ({poly}))), plan.segs || [], (p.drawing && p.drawing.fixtures) || []); } catch (e) { console.warn('穴を数えられませんでした', e); }
+    let h = { area: 0, runs: [] }; const Fh = F.filter(f => !f.floor && !floorShapeOf(p.drawing, f)); try { if (Fh.length) h = roomHoles(Fh, plan.faces.filter(f => !Fh.includes(f)).flatMap(f => (floorShapeOf(p.drawing, f)?.rings || [f.poly]).concat(floorGapOf(p.drawing, f)?.rings || []).map(poly => ({poly}))), plan.segs || [], (p.drawing && p.drawing.fixtures) || []); } catch (e) { console.warn('穴を数えられませんでした', e); }
     const o = planOut(p, F);
-    const floorArea = F.some(f => floorShapeOf(p.drawing, f))
+    const floorArea = (F.some(f => floorShapeOf(p.drawing, f))
       ? F.reduce((sum, f) => sum + (floorShapeOf(p.drawing, f)?.area ?? f.area), 0)
-      : g.area;
-    const out = { area: o.full ? 0 : Math.max(0, Math.round((floorArea + h.area - o.area) * 100) / 100), perim: o.full ? 0 : Math.max(0, Math.round((g.perim - o.perim) * 100) / 100), holes: h.area > 0 ? { area: h.area, cs: h.cs, runs: h.runs } : null, out: o.area > 0 || o.perim > 0 ? o : null };
+      : g.area) + F.reduce((sum, f) => sum + gapAddArea(f, floorGapOf(p.drawing, f), floorShapeOf(p.drawing, f)), 0);   // 壁の内側で、器具・家具の箱の下・裏・脇の隙間（js/wallgap.js）
+    const objs = roomObjs(p, F), OFF = p.drawing.objOff || {}, objOffArea = objs.reduce((a, x) => a + (OFF[x.key] ? x.area : 0), 0);   // 壁ぎわの物のうち、下を床に入れないと決めた物の㎡
+    const out = { area: o.full ? 0 : Math.max(0, Math.round((floorArea + h.area - o.area - objOffArea) * 100) / 100), ...(objs.length ? { objs } : {}), perim: o.full ? 0 : Math.max(0, Math.round((g.perim - o.perim) * 100) / 100), holes: h.area > 0 ? { area: h.area, cs: h.cs, runs: h.runs } : null, out: o.area > 0 || o.perim > 0 ? o : null };
     /* 手入力の換算係数がある時だけ、広さ・周り（工事対象外の分も）を実寸に直す（自動の値では直さない。
      * 座標（holes.runs）は絵の位置なので変えない。むぎの sw.56 と工事対象外の範囲を合わせた） */
     const k = userCoef(p.drawing);
-    if (!k) return out; const sg = scaleGeomBy(out, k); if (sg.out) sg.out = { ...sg.out, area: Math.round(sg.out.area * k * k * 100) / 100, perim: Math.round(sg.out.perim * k * 100) / 100 }; return sg; }
+    if (!k) return out; const sg = scaleGeomBy(out, k); if (sg.out) sg.out = { ...sg.out, area: Math.round(sg.out.area * k * k * 100) / 100, perim: Math.round(sg.out.perim * k * 100) / 100 }; if (sg.objs) sg.objs = sg.objs.map(x => ({ ...x, area: Math.round(x.area * k * k * 100) / 100 })); return sg; }
   /* 工事対象外の範囲（drawing.outZones）：部屋の区画と重なる広さ（床・天井から引く）と、部屋のまわりの線のうち範囲の中にある長さ（壁・巾木から引く）。
    * 床は輪郭から直接、壁は従来通り5cmごとの点で数える。区画どうしが接する所は、まわりに数えない */
 function planOut(p, F) { const Z = (p.drawing && p.drawing.outZones) || [], r = { area: 0, perim: 0 }; if (!Z.length || !F.length) return r;
@@ -1572,7 +1613,7 @@ function planRoomDraft(p, i) {
   const geo = planGeo(p, g), r2n = (p.drawing.analysis && p.drawing.analysis.names) || {};
   const names = [...new Set(F.map(f => r2n[f.i] || r2n[String(f.i)] || (FURN_NAME.test(String(f.name || '').normalize('NFKC')) ? '' : f.name) || f.guess).filter(Boolean))], chs = F.map(f => +f.ch || 0).filter(v => v > 0), defCH = planCH(plan);
   const r = { id: uid('r'), name: names.join('・') || `区画 ${F.map(f => f.no).join('・')}`, shape: 'free', area: geo.area, perim: geo.perim, h: chs.length ? Math.max(...chs) : (defCH || ''), qty: 1, doors: 0, winCount: 0, windows: [], faces: g, src: 'plan', color,
-    openRuns: p.drawing.open ? roomOpenRuns(g, plan, p.drawing.open) : [], ...(geo.holes ? { holes: geo.holes } : {}), ...(geo.out ? { out: geo.out } : {}) };
+    openRuns: p.drawing.open ? roomOpenRuns(g, plan, p.drawing.open) : [], ...(geo.holes ? { holes: geo.holes } : {}), ...(geo.out ? { out: geo.out } : {}), ...(geo.objs ? { objs: geo.objs } : {}) };
   return r;
 }
 /* ホームの「図面ファイルを選ぶ」で選んだファイル（案件の id → ファイル）。②部屋を開いた時に読み込み、終わったら③工事の区画の画面へ */
@@ -1718,7 +1759,7 @@ function stepRooms(ctx) {
   /* 区画のまとまりの広さ・周り。まとまりの中の穴（机などで切れてどの区画にも入らなかった所）も床の広さに足す（drawing.js の roomHoles） */
   const geoOf = (ids) => planGeo(p, ids);
   const outOf = (F) => planOut(p, F);
-  const setGeo = (r) => { const g = geoOf(r.faces); r.area = r.noHoles && g.holes ? Math.round((g.area - g.holes.area) * 100) / 100 : g.area; r.perim = g.perim; if (g.holes) r.holes = g.holes; else delete r.holes; if (g.out) r.out = g.out; else delete r.out; };
+  const setGeo = (r) => { const g = geoOf(r.faces); r.area = r.noHoles && g.holes ? Math.round((g.area - g.holes.area) * 100) / 100 : g.area; r.perim = g.perim; if (g.objs) r.objs = g.objs; else delete r.objs; if (g.holes) r.holes = g.holes; else delete r.holes; if (g.out) r.out = g.out; else delete r.out; };
   const regeo = (r) => { const plan = p.drawing.plan; setGeo(r); if (p.drawing.open) r.openRuns = roomOpenRuns(r.faces, plan, p.drawing.open); };
   const outRegeo = () => { p.rooms.forEach(r => { if (r.src === 'plan' && r.faces && r.faces.length) setGeo(r); }); };
   /* ある区画の隣の区画（接している長さがいちばん長い物）。辺の両側 20cm の点を調べる */
@@ -1776,6 +1817,10 @@ function stepRooms(ctx) {
   const demoOverlay = () => {
     const lw = symLw(), plan = p.drawing.plan, d = p.drawing;
     let h = '';
+    /* 壁ぎわの物：番号と㎡の枠（床に入れている物は部屋の色、外した物は灰色の点線） */
+    if (mode === 'room') { const OFF = d.objOff || {}; p.rooms.forEach(r => { if (r.src !== 'plan') return; (r.objs || []).forEach((x, k) => { const [a, b, c, e2] = x.b, off = !!OFF[x.key], col = off ? '#8a93a0' : roomColor(r.color), fz = Math.max(lw * 9, Math.min(lw * 16, Math.min(c - a, e2 - b) * 0.45));
+      h += `<rect x="${a}" y="${-e2}" width="${c - a}" height="${e2 - b}" fill="${col}" fill-opacity="${off ? 0.12 : 0.08}" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke"${off ? ' stroke-dasharray="6 4"' : ''} pointer-events="none"/>`
+        + `<text x="${(a + c) / 2}" y="${-(b + e2) / 2}" font-size="${fz}" text-anchor="middle" dominant-baseline="central" fill="${col}" font-weight="700" stroke="var(--bg)" stroke-width="${fz * 0.18}" paint-order="stroke" pointer-events="none"${off ? ' text-decoration="line-through"' : ''}>${OBJ_NUM(k + 1)} ${x.area}㎡</text>`; }); }); }
     /* 部屋の床に足した穴（机などの所）も、部屋の色で塗る（どこを部屋にしたか分かるように） */
     p.rooms.forEach(r => { if (!r.holes || !r.holes.runs || !r.holes.runs.length || r.src !== 'plan' || r.noHoles) return; const cs = r.holes.cs;
       h += `<path d="${r.holes.runs.map(q => `M${q[0]} ${-(q[2] + cs)}H${q[1]}V${-q[2]}H${q[0]}Z`).join('')}" fill="${roomColor(r.color)}" fill-opacity=".22" stroke="none" pointer-events="none"/>`; });
@@ -2120,7 +2165,7 @@ function stepRooms(ctx) {
       const chs = F.map(f => +f.ch || 0).filter(v => v > 0);
       const runs = p.drawing.open ? roomOpenRuns(g, plan, p.drawing.open) : [];
       p.rooms.push({ id: uid('r'), name: zn || names.join('・') || `区画 ${F.map(f => f.no).join('・')}`, shape: 'free', area: geo.area, perim: geo.perim,
-        h: chs.length ? Math.max(...chs) : (defCH || ''), qty: 1, doors: 0, winCount: 0, windows: [], faces: g, src: 'plan', color: nextColor(), openRuns: runs, ...(geo.holes ? { holes: geo.holes, ...(holesOn ? {} : { noHoles: true }) } : {}), ...(geo.out ? { out: geo.out } : {}) });
+        h: chs.length ? Math.max(...chs) : (defCH || ''), qty: 1, doors: 0, winCount: 0, windows: [], faces: g, src: 'plan', color: nextColor(), openRuns: runs, ...(geo.holes ? { holes: geo.holes, ...(holesOn ? {} : { noHoles: true }) } : {}), ...(geo.out ? { out: geo.out } : {}), ...(geo.objs ? { objs: geo.objs } : {}) });
       if (geo.holes && !holesOn) p.rooms[p.rooms.length - 1].area = Math.round((geo.area - geo.holes.area) * 100) / 100;
     });
     /* 区画を外した部屋の開口も決め直す */
@@ -2150,7 +2195,7 @@ function stepRooms(ctx) {
     if (p.drawing && p.drawing.plan) {
       view = planView(body.querySelector('#dwgView'), p.drawing.plan, {
         faceArea: f => (p.drawing.outZones?.length || floorShapeOf(p.drawing, f) ? faceFloorNet(p, f) : null),
-        floor: f => mode === 'room' ? floorShapeOf(p.drawing, f) : null,
+        floor: f => mode === 'room' ? floorOf(p.drawing, f) : null,
         keep: keepV,
         selected: () => (supSel.size ? new Set([...sel, ...supSel]) : sel), owner,
         /* 補足区画もタップで選べる（むぎ sw.57。部屋の見分けの対象と同じ範囲：試しの読み取りに差し替え中は出さない） */
@@ -2640,6 +2685,12 @@ function stepRooms(ctx) {
             !d.plan.faces.find(f => String(f.i) === i)?.floor));
           if (Object.keys(independent).length) d.floorShapes = independent;
         }
+        /* 壁の内側で、器具・家具の箱の下・裏・脇の隙間を、隣の部屋の床に足す（かつ「壁の内側は全部床。自販機・カウンターの下も」・2026-12-11。js/wallgap.js） */
+        if (cad) { try { const d = p.drawing, Fz = d.plan.faces || [];
+            const mid = f => [f.cx, f.cy], wrap = new Set(Fz.filter(f => Fz.filter(o => o !== f && isFinite(o.cx) && pip(...mid(o), f.poly)).length >= 2).map(f => f.i));
+            const ex = new Set(Fz.filter(f => wrap.has(f.i) || roomFaceExcluded(d, f.i)).map(f => f.i));
+            const G = wallGaps({ faces: Fz, segs: d.plan.segs || [], boxes: passBoxes(d.fixtures || [], d.furn || []), open: d.open || {}, excluded: ex, shapes: d.floorShapes || {} });
+            if (Object.keys(G).length) d.floorGaps = G; } catch (e2) { console.warn('箱の下の床を拾えませんでした', e2); } }
         if (cad && unitF) p.drawing.unitForce = unitF;
         sel.clear(); touch(p); draw();
         toast(`区画を ${res.plan.faces.length} 個${cad ? `、器具を ${allFixtures.filter(x => x.t !== 'other').length} 個` : ''}見つけました`);
@@ -3225,6 +3276,9 @@ function stepRooms(ctx) {
     const card = e.target.closest('[data-room]'); if (!card) return;
     const r = p.rooms.find(x => x.id === card.dataset.room); if (!r) return;
     if (e.target.matches('[data-open-toggle]')) { r.openOff = !e.target.checked; touch(p); refresh(); return; }
+    if (e.target.matches('[data-objk]')) { const d = p.drawing, k = e.target.dataset.objk, a = +e.target.dataset.obja || 0, on = e.target.checked; d.objOff = { ...(d.objOff || {}) }; if (on) delete d.objOff[k]; else d.objOff[k] = true;
+      p.rooms.forEach(q => { if (q.src === 'plan' && (q.objs || []).some(x => x.key === k)) q.area = Math.round((q.area + (on ? a : -a)) * 100) / 100; });
+      touch(p); draw(); toast(on ? `物の下の ${a}㎡ を床に入れました` : `物の下の ${a}㎡ を床から外しました`); return; }
     const sh = e.target.closest('[data-shape]');
     if (sh) {
       r.shape = sh.dataset.shape;

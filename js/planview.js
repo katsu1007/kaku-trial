@@ -9,22 +9,22 @@ const FIX_LABEL = { toilet: '便器', urinal: '小便器', counter: '洗面', si
 function fixSymbol(x, lw) {
   const [x0, y0, x1, y1] = x.b, c = FIX_COLOR[x.t] || '#9aa7b8';
   const X0 = x0, X1 = x1, Y0 = -y1, Y1 = -y0, W = X1 - X0, H = Y1 - Y0, cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2;
-  const sw = lw * 1.6, back = x.back || '';
+  const sw = 1.5, NS = 'vector-effect="non-scaling-stroke"', back = x.back || '';
   let g = '';
   if (x.t === 'toilet') {
     /* タンク（背面側）と便座（だ円） */
     const vert = back === 'N' || back === 'S';
     const tk = vert ? H * 0.28 : W * 0.28;
     const tank = back === 'N' ? [X0, Y0, W, tk] : back === 'S' ? [X0, Y1 - tk, W, tk] : back === 'W' ? [X0, Y0, tk, H] : back === 'E' ? [X1 - tk, Y0, tk, H] : null;
-    if (tank) g += `<rect x="${tank[0]}" y="${tank[1]}" width="${tank[2]}" height="${tank[3]}" rx="${sw}" fill="${c}" fill-opacity=".35" stroke="${c}" stroke-width="${sw}"/>`;
+    if (tank) g += `<rect x="${tank[0]}" y="${tank[1]}" width="${tank[2]}" height="${tank[3]}" rx="0.01" fill="${c}" fill-opacity=".35" stroke="${c}" stroke-width="${sw}" ${NS}/>`;
     const ex = back === 'W' ? cx + tk / 2 : back === 'E' ? cx - tk / 2 : cx, ey = back === 'N' ? cy + tk / 2 : back === 'S' ? cy - tk / 2 : cy;
-    g += `<ellipse cx="${ex}" cy="${ey}" rx="${(vert ? W : W - tk) * 0.42}" ry="${(vert ? H - tk : H) * 0.42}" fill="${c}" fill-opacity=".2" stroke="${c}" stroke-width="${sw}"/>`;
+    g += `<ellipse cx="${ex}" cy="${ey}" rx="${(vert ? W : W - tk) * 0.42}" ry="${(vert ? H - tk : H) * 0.42}" fill="${c}" fill-opacity=".2" stroke="${c}" stroke-width="${sw}" ${NS}/>`;
   } else if (x.t === 'counter' || x.t === 'sink' || x.t === 'slop' || x.t === 'trough' || x.t === 'kitchen') {
-    g += `<rect x="${X0}" y="${Y0}" width="${W}" height="${H}" rx="${sw * 2}" fill="${c}" fill-opacity=".15" stroke="${c}" stroke-width="${sw}"/>`;
+    g += `<rect x="${X0}" y="${Y0}" width="${W}" height="${H}" rx="0.02" fill="${c}" fill-opacity=".15" stroke="${c}" stroke-width="${sw}" ${NS}/>`;
     const r = Math.min(W, H) * 0.3;
-    if (x.t !== 'kitchen') g += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c}" stroke-width="${sw}"/>`;
+    if (x.t !== 'kitchen') g += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c}" stroke-width="${sw}" ${NS}/>`;
   } else {
-    g += `<rect x="${X0}" y="${Y0}" width="${W}" height="${H}" rx="${Math.min(W, H) * 0.35}" fill="${c}" fill-opacity=".2" stroke="${c}" stroke-width="${sw}"/>`;
+    g += `<rect x="${X0}" y="${Y0}" width="${W}" height="${H}" rx="${Math.min(W, H) * 0.15}" fill="${c}" fill-opacity=".2" stroke="${c}" stroke-width="${sw}" ${NS}/>`;
   }
   const fs = Math.max(0.12, Math.min(0.22, Math.min(W, H) * 0.45));
   g += `<text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="${c}" font-weight="700" stroke="var(--bg)" stroke-width="${fs * 0.18}" paint-order="stroke">${FIX_LABEL[x.t] || ''}</text>`;
@@ -176,6 +176,7 @@ export function planView(box, plan, opt = {}) {
   fitH();
   window.addEventListener('resize', fitH);
 
+  let symSegs = null;   // シンボルの線を探す升目（最初に描く時に作る）
   function paint() {
     const fsel = opt.fixSel ? opt.fixSel() : -1;
     svg.querySelector('.fixes').innerHTML = (opt.fixtures ? opt.fixtures() : []).map((x, k) => x.t === 'other' && k !== fsel ? '' : fixBox(x, lw, k === fsel, inkIx)).join('');
