@@ -1,5 +1,6 @@
 import { floorShapeOf, floorScopeCoverage, recognizeFloor } from './floor-shape.js';
 import { wallGaps, passBoxes, floorGapOf, edgeObjects, gapAddArea } from './wallgap.js';
+import { textLabels } from './textlabel.js';
 /* 案件の画面：① 現場 → ② 部屋 → ③ 工事 → ④ 確認 → ⑤ 書類 */
 import { state, registerView, setTop, go, touch, opts, findProject, masterItems, categories, removeProject, restoreProject, newProject, flush, trackUndo, paintUndo, stepUndo, rebaseUndo, resetUndo } from './app.js';
 import { lineSource, SOURCE_LABEL, roomGeom, lineQty, netQty, totals, check, MEASURES, KINDS, isRoomBased, hatsuCalc, hatsuItem, cutItem, ZANDO_F, wallGroup, lineBasis, okState, okMark, hasCode, missingWaste, isDemoArea, wasteRows } from './calc.js';
@@ -715,6 +716,18 @@ export function symList(d) {
     const tx = (src2 && src2.texts) || [];
     if (tx.length) list.forEach(s => { if (s.furn && s.category === '机・デスク' && fu[s.k - 10000]) { const q = deskQty(fu[s.k - 10000], tx); if (q > 1) s.qty = q; else delete s.qty; } });
   } catch (e) { console.warn('机と椅子の見分けに失敗', e); }
+  /* 図面の字の名前（js/textlabel.js）：箱の中・すぐ横に「自販機」「証明写真」「パンフレットスタンド」などと書いてある物は、形の判定より字を優先する。
+   * 形の辞書に合わず一覧に出ていなかった家具のかたまり（大きさの違う自販機・証明写真の機械）も、字があれば出す（かつ・2026-12-11） */
+  try { const tx = (src2 && src2.texts) || [];
+    if (tx.length) {
+      const have = new Map(list.map(s => [s.k, s]));
+      const cands = [...list.map(s => ({ k: s.k, b: s.b })), ...fu.map((x, j) => (x && x.b && !x.door && !x.sub && !have.has(10000 + j) && !exclFlags[j]) ? { k: 10000 + j, b: x.b } : null).filter(Boolean)];
+      const names = textLabels(cands.map(c => c.b), tx, 1);   // 字との近さは図面の m のまま（縮尺の係数で広げない）
+      names.forEach((name, i) => { if (!name) return; const c = cands[i], s = have.get(c.k);
+        const t = { verdict: 'hit', category: name, context: 'text', textLabel: name };
+        if (s) { if (!s.mine) Object.assign(s, t); }
+        else { const x = fu[c.k - 10000]; list.push({ k: c.k, b: x.b, t: null, furn: true, rawVerdict: 'unknown', score: 0.9, short: x.short, long: x.long, ...t, learnFeat: slimSymFeat(x) }); } });
+    } } catch (e) { console.warn('図面の字の名前の照合に失敗', e); }
   try { applyUserShapes(d, list, mine, scale); } catch (e) { console.warn('自分の辞書の形の照合に失敗', e); }
   try { applyUserLabels(list, mine, (src2 && src2.texts) || []); } catch (e) { console.warn('図面の文字の照合に失敗', e); }
   return list;

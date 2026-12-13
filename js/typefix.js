@@ -37,6 +37,7 @@
  */
 
 import { wrapsMany } from './sheets.js';
+import { textLabels } from './textlabel.js';
 
 /* 参照基準の寸法帯（mm、描画実測ベース。REFERENCE.md / TOILET_JWW.md） */
 const BASIN_ASK_LONG = 400;    /* 手洗器のうち、洗面台かどうかを人に聞く大きさ（長い辺 mm。ルール18） */
@@ -674,5 +675,10 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
     });
     cand.forEach(list => { if (list.length >= 2) list.forEach(i => { out[i] = { shown: 'other', rule: 'chair-by-table', confirm: true, reason: '机のすぐそばに並ぶ椅子の大きさの箱で、まわりに水まわりの文字が無いため、椅子として器具ではない物として表示' }; }); });
   }
+  /* ルール14b 図面の字の名前（箱のすぐ横・2つに分けて描いた物も）：箱の中に字が無くても、すぐ横に「パンフレットスタンド」「自販機」「証明写真」
+     などの名前があれば器具ではない（江南の図面で、パンフレットスタンドを便器2つと数えていた・かつ 2026-12-11。js/textlabel.js）。
+     線の形で決めた器具（how）・手で直した器具には掛けない */
+  { const lab = textLabels(F.map((a, i) => (a && !out[i] && !a.how && !a.edited && LABEL_TYPES.has(a.t)) ? a.b : null), texts, 1);   // 字との近さは図面の m のまま見る（縮尺の係数で広げると、大天の図面で 4m 先の字まで拾った）
+    lab.forEach((name, i) => { if (name) out[i] = { shown: 'other', rule: 'labelled-object', confirm: true, reason: `すぐそばに「${name}」の文字があるため、器具ではない物として表示` }; }); }
   return out;
 }
